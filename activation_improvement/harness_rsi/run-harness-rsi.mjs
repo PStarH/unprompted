@@ -19,6 +19,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { planningContextManifest } from '../../src/durable/planning-context.js';
+import { normalizeUsage } from '../../src/token-accounting.js';
 import { JsonStore } from '../../src/store.js';
 import { WorkEngine } from '../../src/engine.js';
 import { SimulatedMailProvider } from '../../src/providers.js';
@@ -274,6 +275,17 @@ async function main() {
     assert.ok(readme.includes('npm run demo'), 'README missing npm run demo');
     assert.ok(pkg.scripts['eval'] && pkg.scripts['eval:framework'] && pkg.scripts['eval:activation-quality'], 'Missing core eval scripts in package.json');
     return { docsVerified: requiredDocs.length, evalScripts: Object.keys(pkg.scripts).filter(k => k.startsWith('eval')) };
+  }));
+
+  // H11: src/token-accounting.js parses DeepSeek top-level prompt_cache_hit_tokens AND OpenAI Responses cached_tokens
+  results.push(await runCase('H11_token_accounting_deepseek_cache', 'token-accounting.js parses DeepSeek top-level prompt_cache_hit_tokens and OpenAI Responses cached_tokens', () => {
+    const ds = normalizeUsage('chat', { usage: { prompt_tokens: 5000, completion_tokens: 80, prompt_cache_hit_tokens: 4000, prompt_cache_miss_tokens: 1000 } });
+    assert.deepEqual(ds, { input: 1000, output: 80, cacheRead: 4000, cacheWrite: 0 });
+    const resp = normalizeUsage('responses', { usage: { input_tokens: 5000, output_tokens: 80, input_tokens_details: { cached_tokens: 3500 } } });
+    assert.deepEqual(resp, { input: 1500, output: 80, cacheRead: 3500, cacheWrite: 0 });
+    const bad = normalizeUsage('chat', { usage: { prompt_tokens: 500, completion_tokens: 10, prompt_cache_hit_tokens: 600 } });
+    assert.equal(bad, null, 'cacheRead > rawInput must still be rejected as null');
+    return { ds, resp };
   }));
 
   const passed = results.filter(r => r.passed).length;

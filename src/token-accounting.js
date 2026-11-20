@@ -230,14 +230,23 @@ function optionalToken(usage, field) {
 }
 
 function optionalCached(usage, detailsField) {
-  if (!Object.hasOwn(usage, detailsField) || usage[detailsField] === undefined) return 0;
-  const details = usage[detailsField];
-  // Some OpenAI-compatible servers send null for empty details. The top-level
-  // input/output counts are still complete, so treat it like an absent object.
-  if (details === null) return 0;
-  if (!plainObject(details)) return null;
-  if (!Object.hasOwn(details, 'cached_tokens') || details.cached_tokens === undefined) return 0;
-  return tokenCount(details.cached_tokens);
+  if (Object.hasOwn(usage, detailsField) && usage[detailsField] !== undefined) {
+    const details = usage[detailsField];
+    // Some OpenAI-compatible servers send null for empty details. The top-level
+    // input/output counts are still complete, so treat it like an absent object.
+    if (details !== null) {
+      if (!plainObject(details)) return null;
+      if (Object.hasOwn(details, 'cached_tokens') && details.cached_tokens !== undefined) {
+        return tokenCount(details.cached_tokens);
+      }
+    }
+  }
+  // DeepSeek-compatible responses expose top-level prompt_cache_hit_tokens
+  // when nested *_tokens_details.cached_tokens is absent.
+  if (Object.hasOwn(usage, 'prompt_cache_hit_tokens') && usage.prompt_cache_hit_tokens !== undefined) {
+    return tokenCount(usage.prompt_cache_hit_tokens);
+  }
+  return 0;
 }
 
 function extractUsage(protocol, body) {
@@ -265,7 +274,7 @@ function extractUsage(protocol, body) {
   return { input: rawInput - cacheRead, output, cacheRead, cacheWrite: 0 };
 }
 
-function normalizeUsage(protocol, body) {
+export function normalizeUsage(protocol, body) {
   try {
     return extractUsage(protocol, body);
   } catch {
