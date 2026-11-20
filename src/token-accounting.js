@@ -230,20 +230,15 @@ function optionalToken(usage, field) {
 }
 
 function optionalCached(usage, detailsField) {
-  if (Object.hasOwn(usage, detailsField) && usage[detailsField] !== undefined) {
-    const details = usage[detailsField];
-    // Some OpenAI-compatible servers send null for empty details. The top-level
-    // input/output counts are still complete, so treat it like an absent object.
-    if (details !== null) {
-      if (!plainObject(details)) return null;
-      if (Object.hasOwn(details, 'cached_tokens') && details.cached_tokens !== undefined) {
-        const nested = tokenCount(details.cached_tokens);
-        if (nested === null || nested > 0) return nested;
-      }
+  const details = Object.hasOwn(usage, detailsField) ? usage[detailsField] : undefined;
+  // Some OpenAI-compatible servers send null for empty details.
+  if (details !== undefined && details !== null) {
+    if (!plainObject(details)) return null;
+    if (Object.hasOwn(details, 'cached_tokens') && details.cached_tokens !== undefined) {
+      const nested = tokenCount(details.cached_tokens);
+      if (nested === null || nested > 0) return nested;
     }
   }
-  // DeepSeek-compatible responses expose top-level prompt_cache_hit_tokens
-  // when nested *_tokens_details.cached_tokens is absent.
   if (Object.hasOwn(usage, 'prompt_cache_hit_tokens') && usage.prompt_cache_hit_tokens !== undefined) {
     return tokenCount(usage.prompt_cache_hit_tokens);
   }

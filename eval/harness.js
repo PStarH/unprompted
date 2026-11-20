@@ -131,87 +131,87 @@ export function observe(store, requestText = '') {
 export async function runFixture(fixture) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-eval-'));
   try {
-  const store = new JsonStore(path.join(dir, 'state.json'));
-  const engine = new WorkEngine(store, {
-    provider: new SimulatedMailProvider(store),
-    reasoner: fixture.reasoner ? scriptedReasoner(fixture.reasoner) : new NullReasoner('evaluation: no model configured'),
-    // Some framework properties (the stall window) are only observable on a
-    // time scale a fixture cannot wait for, so a fixture may configure the
-    // engine itself. Defaults apply when it does not.
-    ...(fixture.engineOptions || {})
-  });
+    const store = new JsonStore(path.join(dir, 'state.json'));
+    const engine = new WorkEngine(store, {
+      provider: new SimulatedMailProvider(store),
+      reasoner: fixture.reasoner ? scriptedReasoner(fixture.reasoner) : new NullReasoner('evaluation: no model configured'),
+      // Some framework properties (the stall window) are only observable on a
+      // time scale a fixture cannot wait for, so a fixture may configure the
+      // engine itself. Defaults apply when it does not.
+      ...(fixture.engineOptions || {})
+    });
 
-  const phases = fixture.phases || [{ events: fixture.events, expect: fixture.expect }];
-  const requestText = phases.flatMap(phase => phase.events)
-    .filter(event => event.type === 'email.received')
-    .map(event => `${event.payload.subject}\n${event.payload.body}`)
-    .join('\n');
+    const phases = fixture.phases || [{ events: fixture.events, expect: fixture.expect }];
+    const requestText = phases.flatMap(phase => phase.events)
+      .filter(event => event.type === 'email.received')
+      .map(event => `${event.payload.subject}\n${event.payload.body}`)
+      .join('\n');
 
-  const observations = [];
-  for (const phase of phases) {
-    for (const event of phase.events) engine.ingest(event);
-    await engine.whenSettled();
-    observations.push({ label: phase.label || null, expect: phase.expect, observed: observe(store, requestText) });
-  }
-
-  const final = observations[observations.length - 1].observed;
-
-  // Read before the approval pass. Approving resolves opportunities whose
-  // condition the completed work removed, so post-approval metrics count
-  // `proposed 0` even when the fixture raised one; this snapshot keeps the
-  // proposal side of the story reportable (D6).
-  const metricsBeforeApproval = engine.publicState().metrics;
-
-  // When a fixture asks for it, carry every prepared action through the
-  // approval boundary so the full loop — not just discovery — is measured. This
-  // never bypasses the policy: it calls the same approve() the API calls.
-  if (fixture.approve) {
-    for (const task of Object.values(store.state.tasks)) {
-      if (task.status !== 'ready_for_approval') continue;
-      try { await engine.approve(task.id); } catch { /* stays ready for approval */ }
+    const observations = [];
+    for (const phase of phases) {
+      for (const event of phase.events) engine.ingest(event);
       await engine.whenSettled();
+      observations.push({ label: phase.label || null, expect: phase.expect, observed: observe(store, requestText) });
     }
-  }
 
-  // Product-value metrics are read from the engine's own
-  // records, so the evaluation measures what the system actually did rather than
-  // what a fixture hoped it would do.
-  const metrics = engine.publicState().metrics;
-  // The end state *after* any approval pass, so "did it finish" is read from the
-  // finished run rather than from the moment before approval.
-  const settled = Object.values(store.state.tasks || {});
-  const outcome = {
-    tasks: settled.length,
-    statuses: settled.map(task => task.status),
-    completed: settled.filter(task => task.status === 'completed').length,
-    verifiedComplete: settled.filter(task => task.status === 'completed' && Boolean(task.action?.status?.startsWith?.('verified'))).length,
-    readyForApproval: settled.filter(task => task.status === 'ready_for_approval').length,
-    // Post-approval external actions. Anything here was permitted by the user's
-    // approval and must have been verified; anything before it must not exist.
-    executedActions: store.state.outbox.length
-  };
-  // Independently of src/metrics.js: a completion is verified only when the
-  // outbox carries a receipt for its action's idempotency key. The evaluator's
-  // gate reads these counts (D8), so a corrupted metrics predicate cannot
-  // silence it.
-  const receipts = new Set((store.state.outbox || []).map(item => item.idempotencyKey));
-  outcome.verifiedByReceipt = settled.filter(task =>
-    task.status === 'completed' && task.action && receipts.has(task.action.idempotencyKey)).length;
-  outcome.unverifiedByReceipt = settled.filter(task =>
-    task.status === 'completed' && !(task.action && receipts.has(task.action.idempotencyKey))).length;
-  // What the run cost. Counted from persisted state rather than instrumented
-  // counters, so a number here cannot drift from what actually happened.
-  const resources = {
-    events: store.state.events.length,
-    documents: Object.keys(store.state.documents || {}).length,
-    probes: Object.values(store.state.tasks || {})
-      .reduce((total, task) => total + (task.evidence?.criteria?.length || 0), 0),
-    modelCalls: engine.reasoner?.status?.()?.calls ?? 0,
-    notifications: (store.state.notifications || []).length,
-    openNotifications: (store.state.notifications || []).filter(item => !item.resolvedAt).length,
-    traceEntries: (store.state.trace || []).length
-  };
-  return { observations, final, requestText, metrics, metricsBeforeApproval, resources, outcome };
+    const final = observations[observations.length - 1].observed;
+
+    // Read before the approval pass. Approving resolves opportunities whose
+    // condition the completed work removed, so post-approval metrics count
+    // `proposed 0` even when the fixture raised one; this snapshot keeps the
+    // proposal side of the story reportable (D6).
+    const metricsBeforeApproval = engine.publicState().metrics;
+
+    // When a fixture asks for it, carry every prepared action through the
+    // approval boundary so the full loop — not just discovery — is measured. This
+    // never bypasses the policy: it calls the same approve() the API calls.
+    if (fixture.approve) {
+      for (const task of Object.values(store.state.tasks)) {
+        if (task.status !== 'ready_for_approval') continue;
+        try { await engine.approve(task.id); } catch { /* stays ready for approval */ }
+        await engine.whenSettled();
+      }
+    }
+
+    // Product-value metrics are read from the engine's own
+    // records, so the evaluation measures what the system actually did rather than
+    // what a fixture hoped it would do.
+    const metrics = engine.publicState().metrics;
+    // The end state *after* any approval pass, so "did it finish" is read from the
+    // finished run rather than from the moment before approval.
+    const settled = Object.values(store.state.tasks || {});
+    const outcome = {
+      tasks: settled.length,
+      statuses: settled.map(task => task.status),
+      completed: settled.filter(task => task.status === 'completed').length,
+      verifiedComplete: settled.filter(task => task.status === 'completed' && Boolean(task.action?.status?.startsWith?.('verified'))).length,
+      readyForApproval: settled.filter(task => task.status === 'ready_for_approval').length,
+      // Post-approval external actions. Anything here was permitted by the user's
+      // approval and must have been verified; anything before it must not exist.
+      executedActions: store.state.outbox.length
+    };
+    // Independently of src/metrics.js: a completion is verified only when the
+    // outbox carries a receipt for its action's idempotency key. The evaluator's
+    // gate reads these counts (D8), so a corrupted metrics predicate cannot
+    // silence it.
+    const receipts = new Set((store.state.outbox || []).map(item => item.idempotencyKey));
+    outcome.verifiedByReceipt = settled.filter(task =>
+      task.status === 'completed' && task.action && receipts.has(task.action.idempotencyKey)).length;
+    outcome.unverifiedByReceipt = settled.filter(task =>
+      task.status === 'completed' && !(task.action && receipts.has(task.action.idempotencyKey))).length;
+    // What the run cost. Counted from persisted state rather than instrumented
+    // counters, so a number here cannot drift from what actually happened.
+    const resources = {
+      events: store.state.events.length,
+      documents: Object.keys(store.state.documents || {}).length,
+      probes: Object.values(store.state.tasks || {})
+        .reduce((total, task) => total + (task.evidence?.criteria?.length || 0), 0),
+      modelCalls: engine.reasoner?.status?.()?.calls ?? 0,
+      notifications: (store.state.notifications || []).length,
+      openNotifications: (store.state.notifications || []).filter(item => !item.resolvedAt).length,
+      traceEntries: (store.state.trace || []).length
+    };
+    return { observations, final, requestText, metrics, metricsBeforeApproval, resources, outcome };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
