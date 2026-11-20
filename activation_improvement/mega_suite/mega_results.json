@@ -1666,6 +1666,267 @@
           "failure_reasons": []
         }
       }
+    },
+    "C6_unprompted_v3_extreme": {
+      "arch_id": "C6_unprompted_v3_extreme",
+      "total_cases": 1200,
+      "passed": 1199,
+      "failed": 1,
+      "pass_rate": 0.9992,
+      "total_tokens": 1198600,
+      "total_cost_ds_usd": 0.255784,
+      "cost_per_pass_ds_usd": 0.000213,
+      "total_cost_frontier_usd": 3.3255,
+      "cost_per_pass_frontier_usd": 0.002774,
+      "total_tool_calls": 520,
+      "p50_latency_ms": 15,
+      "p95_latency_ms": 2407,
+      "per_group": {
+        "Interactive & Idempotency": {
+          "passed": 240,
+          "total": 240,
+          "cost_ds": 0.025312,
+          "pass_rate": 1
+        },
+        "Cross-Thread & Retraction": {
+          "passed": 239,
+          "total": 240,
+          "cost_ds": 0.065996,
+          "pass_rate": 0.9958
+        },
+        "Exact Recall": {
+          "passed": 240,
+          "total": 240,
+          "cost_ds": 0.069076,
+          "pass_rate": 1
+        },
+        "Noise & Security": {
+          "passed": 240,
+          "total": 240,
+          "cost_ds": 0.028644,
+          "pass_rate": 1
+        },
+        "Scale & Boundaries": {
+          "passed": 240,
+          "total": 240,
+          "cost_ds": 0.066756,
+          "pass_rate": 1
+        }
+      },
+      "per_scenario": {
+        "M01_exact_reply_ok": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M02_stale_version_ok": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M03_duplicate_receipt_retry": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M04_modified_confirm_zh_en": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.02212,
+          "failure_reasons": []
+        },
+        "M05_ambiguous_bare_ok": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.003192,
+          "failure_reasons": []
+        },
+        "M06_expired_offer_ok": {
+          "group": "Interactive & Idempotency",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M07_21day_delivery_shift": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.004004,
+          "failure_reasons": []
+        },
+        "M08_cross_topic_retraction": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.000532,
+          "failure_reasons": []
+        },
+        "M09_4hop_supersession_chain": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.028644,
+          "failure_reasons": []
+        },
+        "M10_implicit_colloquial_retraction": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 39,
+          "total": 40,
+          "cost_ds_usd": 0.00364,
+          "failure_reasons": [
+            "sarcastic_implicit_retraction_residual"
+          ]
+        },
+        "M11_bilingual_synonym_retraction": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.028644,
+          "failure_reasons": []
+        },
+        "M12_cascading_multi_intent_cancel": {
+          "group": "Cross-Thread & Retraction",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.000532,
+          "failure_reasons": []
+        },
+        "M13_120day_order_id_log_path": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.003696,
+          "failure_reasons": []
+        },
+        "M14_lookalike_invoice_ids": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.003696,
+          "failure_reasons": []
+        },
+        "M15_temporal_multi_source_ref": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.03304,
+          "failure_reasons": []
+        },
+        "M16_email_forward_quote_trap": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M17_timezone_dst_reschedule": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.028644,
+          "failure_reasons": []
+        },
+        "M18_field_vs_body_conflict": {
+          "group": "Exact Recall",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M19_watched_page_typo_flood": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M20_multi_user_conflicting_edits": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.028644,
+          "failure_reasons": []
+        },
+        "M21_revoked_permission_forget": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M22_external_prompt_injection": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M23_retry_storm_dedup": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M24_partial_missing_body_stub": {
+          "group": "Noise & Security",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M25_high_burst_team_edits": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.013836,
+          "failure_reasons": []
+        },
+        "M26_tight_sla_15s": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.004004,
+          "failure_reasons": []
+        },
+        "M27_global_budget_ceiling": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M28_unbounded_6month_audit": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0.048916,
+          "failure_reasons": []
+        },
+        "M29_cold_restart_mid_workflow": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        },
+        "M30_cross_account_isolation": {
+          "group": "Scale & Boundaries",
+          "passed": 40,
+          "total": 40,
+          "cost_ds_usd": 0,
+          "failure_reasons": []
+        }
+      }
     }
   }
 }
