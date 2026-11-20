@@ -41,13 +41,25 @@ export function lexicalEmbedding(text, dimensions = LOCAL_EMBEDDING.dimensions) 
     const letters = [...word];
     for (let length = 2; length <= 3; length++) for (let index = 0; index <= letters.length - length; index++) add(`gram:${letters.slice(index, index + length).join('')}`, 0.5);
   }
-  const norm = Math.hypot(...vector);
+  let sumSq = 0;
+  for (let index = 0; index < dimensions; index++) sumSq += vector[index] * vector[index];
+  const norm = Math.sqrt(sumSq);
   if (norm) for (let index = 0; index < dimensions; index++) vector[index] /= norm;
   return vector;
 }
 const encodeBlob = vector => { const buffer = Buffer.alloc(vector.length * 4); vector.forEach((number, i) => buffer.writeFloatLE(number, i * 4)); return buffer; };
-const decodeBlob = buffer => Float32Array.from({ length: buffer.length / 4 }, (_, i) => buffer.readFloatLE(i * 4));
-const dot = (left, right) => left.length === right.length ? left.reduce((score, n, i) => score + n * right[i], 0) : 0;
+const dotBuffer = (left, buffer) => {
+  const len = buffer.byteLength >>> 2;
+  if (left.length !== len) return 0;
+  let score = 0;
+  if ((buffer.byteOffset & 3) === 0) {
+    const view = new Float32Array(buffer.buffer, buffer.byteOffset, len);
+    for (let i = 0; i < len; i++) score += left[i] * view[i];
+  } else {
+    for (let i = 0; i < len; i++) score += left[i] * buffer.readFloatLE(i << 2);
+  }
+  return score;
+};
 
 export class HybridMemory {
   constructor(database, { encoder = { ...LOCAL_EMBEDDING, encode: lexicalEmbedding }, maxVectors = 2000 } = {}) {
@@ -161,7 +173,7 @@ export class HybridMemory {
       return this.searchAsync(query, { scopes, limit, expectedContextVersion: version });
     }
     const key = json([query, scopes, limit, this.encoder.id, version]);
-    const filterCached = results => results.filter(row => this.eligible([row.id]).has(row.id));
+    const filterCached = results => { if (!results.length) return []; const ok = this.eligible(results.map(row => row.id)); return results.filter(row => ok.has(row.id)); };
     if (this.cache.has(key)) return structuredClone(filterCached(this.cache.get(key)));
     const at = iso(this.database.now());
     const scopeSql = ["m.scope_type='global'", ...scopes.map(() => '(m.scope_type=? AND m.scope_key=?)')].join(' OR ');
@@ -179,7 +191,7 @@ export class HybridMemory {
         WHERE memory_fts MATCH ? AND (${scopeSql}) AND ${ELIGIBLE_MEMORY} ORDER BY rank,m.id LIMIT 100`).all(ftsQuery, ...scopeArgs, at);
       lexical.forEach((row, index) => { if (!matches.has(row.id)) matches.set(row.id, matchFor(row)); const match = matches.get(row.id); match.score += this.ranking.lexicalWeight / (this.ranking.rrfK + index); match.channels.push('fts5'); });
     }
-    rows.filter(row => row.vector && row.model_id === this.encoder.id).map(row => ({ id: row.id, similarity: dot(queryVector, decodeBlob(row.vector)) }))
+    rows.filter(row => row.vector && row.model_id === this.encoder.id).map(row => ({ id: row.id, similarity: dotBuffer(queryVector, row.vector) }))
       .filter(row => row.similarity > this.ranking.minVectorSimilarity).sort((a, b) => b.similarity - a.similarity).slice(0, 40).forEach((row, index) => {
         const match = matches.get(row.id); match.score += this.ranking.vectorWeight / (this.ranking.rrfK + index); match.channels.push(this.encoder.semantic ? 'local_semantic' : 'local_lexical_vector');
       });

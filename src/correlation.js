@@ -59,9 +59,17 @@ function containsAllTokens(haystack, needleTokens) {
 }
 
 /** A whole word, not a letter sequence inside a longer token or a tracking id. */
+const WORD_REGEX_CACHE = new Map();
 function containsWord(haystack, word) {
   if (!word) return false;
-  return new RegExp(`\\b${escapeRegex(word)}\\b`, 'i').test(String(haystack));
+  const key = String(word).toLowerCase();
+  let re = WORD_REGEX_CACHE.get(key);
+  if (!re) {
+    if (WORD_REGEX_CACHE.size >= 512) WORD_REGEX_CACHE.clear();
+    re = new RegExp(`\\b${escapeRegex(key)}\\b`, 'i');
+    WORD_REGEX_CACHE.set(key, re);
+  }
+  return re.test(String(haystack));
 }
 
 /** Distinctive words in a title, used for the "request names this document" signal. */
