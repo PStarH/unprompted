@@ -361,6 +361,5 @@ CREATE TABLE IF NOT EXISTS model_usage (
 CREATE INDEX IF NOT EXISTS ix_model_usage_created ON model_usage(created_at);
 
 -- Hot-path retrieval, attention queue, and standing-intent budget indexes
-CREATE INDEX IF NOT EXISTS ix_user_memories_scope_active ON user_memories(lifecycle_state, scope_type, scope_key, updated_at DESC);
 CREATE INDEX IF NOT EXISTS ix_notification_deliveries_due ON notification_deliveries(state, not_before);
 CREATE INDEX IF NOT EXISTS ix_activation_decisions_budget ON activation_decisions(stage, evaluator_version, created_at DESC);

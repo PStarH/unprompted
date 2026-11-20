@@ -1,7 +1,7 @@
 // Shared selection for both harnesses and the UI. Whole instructions are
 // admitted or deferred; truncation must not remove exceptions or conditions.
 const CONSTRAINT_MEMORY_KINDS = new Set(['policy', 'constraint', 'preference', 'retraction', 'rule']);
-const isMandatoryMemory = item => item?.scopeType === 'global' || CONSTRAINT_MEMORY_KINDS.has(item?.memoryKind);
+const isMandatoryMemory = item => CONSTRAINT_MEMORY_KINDS.has(item?.memoryKind);
 
 export function planningContextManifest(context, { taskId = null, inputVersion = null, privacyEpoch = null, guidance = null, budgetChars = 4000 } = {}) {
   const arbitration = context.arbitration || {};
@@ -12,10 +12,6 @@ export function planningContextManifest(context, { taskId = null, inputVersion =
   const overridden = (context.experiences || []).filter(item => !permitted.has(item.id) && !conflicting.has(item.id)).map(item => ({ id: item.id, kind: 'experience', reason: 'overridden' }));
 
   const mandatory = [], advisory = [], ordinary = [];
-  for (const item of experiences) {
-    const mapped = { id: item.id, kind: 'experience', experienceKind: item.kind, status: item.status, instruction: item.instruction_text, advisoryOnly: item.advisoryOnly };
-    (item.advisoryOnly ? advisory : mandatory).push(mapped);
-  }
   for (const item of context.memories || []) {
     const mapped = {
       id: item.id, kind: 'memory', text: item.content, scopeType: item.scopeType, scopeKey: item.scopeKey,
@@ -23,6 +19,10 @@ export function planningContextManifest(context, { taskId = null, inputVersion =
       expectedVersion: item.expectedVersion ?? item.version, memoryKind: item.memoryKind
     };
     (isMandatoryMemory(item) ? mandatory : ordinary).push(mapped);
+  }
+  for (const item of experiences) {
+    const mapped = { id: item.id, kind: 'experience', experienceKind: item.kind, status: item.status, instruction: item.instruction_text, advisoryOnly: item.advisoryOnly };
+    (item.advisoryOnly ? advisory : mandatory).push(mapped);
   }
 
   const selected = [], deferred = [];

@@ -129,6 +129,7 @@ export class DurableDatabase {
     if (!columns.has('lifecycle_state')) this.db.exec("ALTER TABLE user_memories ADD COLUMN lifecycle_state TEXT NOT NULL DEFAULT 'active' CHECK(lifecycle_state IN ('active','disabled','archived','deleted','superseded'))");
     if (!columns.has('valid_until')) this.db.exec('ALTER TABLE user_memories ADD COLUMN valid_until TEXT');
     if (!columns.has('lifecycle_updated_at')) this.db.exec('ALTER TABLE user_memories ADD COLUMN lifecycle_updated_at TEXT');
+    this.db.exec('CREATE INDEX IF NOT EXISTS ix_user_memories_scope_active ON user_memories(lifecycle_state, scope_type, scope_key, updated_at DESC)');
     this.db.exec(`CREATE TABLE IF NOT EXISTS memory_versions (
       memory_id TEXT NOT NULL REFERENCES user_memories(id) ON DELETE CASCADE,
       version INTEGER NOT NULL, content TEXT NOT NULL, scope_type TEXT NOT NULL, scope_key TEXT NOT NULL,

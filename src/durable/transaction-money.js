@@ -390,10 +390,10 @@ export class TransactionMoneyService {
       || lease.cap_micros !== grant.moneyBudget.capMicros || lease.expires_at !== grant.moneyBudget.expiresAt) {
       throw quoteStale('autonomy_budget_changed', {grantId});
     }
-    const task = taskId && this.db.prepare('SELECT status,data_json FROM tasks WHERE id=?').get(taskId);
-    const data = task && JSON.parse(task.data_json);
-    if (!task || ['completed','cancelled'].includes(task.status) || data.privacyInvalidated || data.userDismissed || data.control?.paused) {
-      throw quoteStale('autonomy_task_inactive', {grantId});
+    if (taskId != null || grant.mode === 'task') {
+      const task = taskId && this.db.prepare('SELECT status,data_json FROM tasks WHERE id=?').get(taskId);
+      const data = task && JSON.parse(task.data_json);
+      if (!task || ['completed','cancelled'].includes(task.status) || data.privacyInvalidated || data.userDismissed || data.control?.paused) throw quoteStale('autonomy_task_inactive', {grantId});
     }
   }
 

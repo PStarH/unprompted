@@ -1,20 +1,50 @@
-import { ActivationGate } from './activation-gate.js';
+import { ActivationGate, parseEpochMs } from './activation-gate.js';
 import { ConstraintLedger, extractConstraintFromEvent } from './constraint-ledger.js';
 
+const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
+
+function validateQuietHours(quietHours) {
+  if (!quietHours) return null;
+  const { startHour, endHour } = quietHours;
+  const timeZone = quietHours.timeZone || quietHours.timezone || 'UTC';
+  if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) throw new RangeError(`Invalid quietHours.startHour: ${startHour}`);
+  if (!Number.isInteger(endHour) || endHour < 0 || endHour > 23) throw new RangeError(`Invalid quietHours.endHour: ${endHour}`);
+  new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone });
+  return { startHour, endHour, timeZone };
+}
+
+function validateMaxInterruptions(value) {
+  if (value === undefined) return Infinity;
+  if (value === null || typeof value === 'boolean') throw new RangeError(`Invalid maxInterruptionsPerWindow: ${value}`);
+  const n = Number(value);
+  if ((!Number.isFinite(n) && n !== Infinity) || n < 0) throw new RangeError(`Invalid maxInterruptionsPerWindow: ${value}`);
+  return n;
+}
+
 export class ActivationPipeline {
-  constructor({ coalesceWindowMs = 0, quietHours = null, maxInterruptionsPerWindow = Infinity } = {}) {
-    this.gate = new ActivationGate({ coalesceWindowMs });
+  constructor({
+    coalesceWindowMs = 0,
+    maxTrackedObjects = 5000,
+    quietHours = null,
+    maxInterruptionsPerWindow = Infinity,
+    attentionWindowMs = 3_600_000
+  } = {}) {
+    this.gate = new ActivationGate({ coalesceWindowMs, maxTrackedObjects });
     this.ledger = new ConstraintLedger();
-    this.quietHours = quietHours;
-    this.maxInterruptionsPerWindow = maxInterruptionsPerWindow;
-    this.interruptionsSent = 0;
+    this.quietHours = validateQuietHours(quietHours);
+    this.maxInterruptionsPerWindow = validateMaxInterruptions(maxInterruptionsPerWindow);
+    this.attentionWindowMs = Math.max(1000, Number(attentionWindowMs) || 3_600_000);
+    this.interruptionTimestamps = [];
     this.metrics = {
       eventsProcessed: 0,
       silentDrops: 0,
       staleDrops: 0,
+      coalescedEvents: 0,
+      flushedEvents: 0,
       constraintsRecorded: 0,
       suppressedByConstraint: 0,
       suppressedByAttention: 0,
+      suppressedByQuietHours: 0,
       rereadsPerformed: 0,
       modelWakes: 0,
       triggersEmitted: 0,
@@ -24,52 +54,95 @@ export class ActivationPipeline {
 
   process(event, { archiveLookup = null, decide = null } = {}) {
     this.metrics.eventsProcessed++;
-    const gateResult = this.gate.evaluate(event);
+    const gateResult = this.gate.evaluate(event, { commit: false });
     if (gateResult.reason === 'stale_reordered_version') this.metrics.staleDrops++;
 
-    if (!gateResult.wakeModel) {
-      this.metrics.silentDrops++;
+    if (gateResult.decision === 'coalesced') {
+      gateResult.commit();
+      this.metrics.coalescedEvents++;
       return {
-        eventId: event?.id || null,
-        action: 'silent',
+        eventId: event?.id ?? null,
+        action: 'coalesced',
         reason: gateResult.reason,
         wokeModel: false,
         rereadRecords: [],
+        missingRecordIds: [],
         blockingConstraintId: null
       };
     }
 
-    const extracted = extractConstraintFromEvent(event);
-    if (extracted) {
-      this.ledger.record(extracted);
-      this.metrics.constraintsRecorded++;
-      if (['hold', 'retract', 'cancel', 'notify_on_shift'].includes(extracted.effect) && event.isRuleDefinition === true) {
-        return {
-          eventId: event.id || null,
-          action: 'indexed_constraint',
-          reason: extracted.effect,
-          wokeModel: false,
-          rereadRecords: [],
-          blockingConstraintId: extracted.id
-        };
-      }
+    if (!gateResult.wakeModel) {
+      gateResult.commit();
+      this.metrics.silentDrops++;
+      return {
+        eventId: event?.id ?? null,
+        action: 'silent',
+        reason: gateResult.reason,
+        wokeModel: false,
+        rereadRecords: [],
+        missingRecordIds: [],
+        blockingConstraintId: null
+      };
     }
 
+    return this.#evaluateWokenEvent(event, gateResult, { archiveLookup, decide });
+  }
+
+  flushPending(nowMs, { archiveLookup = null, decide = null } = {}) {
+    const flushed = this.gate.flush(nowMs);
+    const outputs = [];
+    for (const item of flushed) {
+      this.metrics.flushedEvents++;
+      const syntheticGate = {
+        decision: 'wake',
+        reason: 'microbatch_flushed',
+        wakeModel: true,
+        urgent: item.signals.includes('retract_or_cancel'),
+        signals: item.signals,
+        commit: () => {}
+      };
+      outputs.push(this.#evaluateWokenEvent(item.event, syntheticGate, { archiveLookup, decide }));
+    }
+    return outputs;
+  }
+
+  #evaluateWokenEvent(event, gateResult, { archiveLookup = null, decide = null } = {}) {
+    const evId = event?.id !== undefined && event?.id !== null ? String(event.id) : '';
+    const extracted = extractConstraintFromEvent(event);
+    const isPureBlockingOrRule = Boolean(extracted) && (BLOCKING_EFFECTS.has(extracted.effect) || extracted.effect === 'notify_on_shift' || event.isRuleDefinition === true);
+    if (extracted && isPureBlockingOrRule) {
+      this.ledger.record(extracted);
+      this.metrics.constraintsRecorded++;
+      gateResult.commit();
+      return {
+        eventId: event?.id ?? null,
+        action: 'indexed_constraint',
+        reason: extracted.effect,
+        wokeModel: false,
+        rereadRecords: [],
+        missingRecordIds: [],
+        blockingConstraintId: extracted.id
+      };
+    }
+
+    const eventMs = parseEpochMs(event?.at ?? event?.providerAt ?? event?.provider_at);
     const scope = {
-      entityKey: event?.entityKey || event?.subjectEntity || event?.objectId || '',
-      objectId: event?.targetObjectId || event?.objectId || '',
-      at: event?.at || event?.providerAt || null
+      entityKey: event?.entityKey ?? event?.subjectEntity ?? event?.objectId ?? event?.object ?? '',
+      objectId: event?.targetObjectId ?? event?.objectId ?? event?.object ?? '',
+      at: eventMs
     };
 
     const blocker = this.ledger.blockingConstraint(scope);
-    if (blocker && blocker.sourceEventId !== String(event?.id || '')) {
+    if (blocker && (!evId || blocker.sourceEventId !== evId)) {
       this.metrics.suppressedByConstraint++;
+      gateResult.commit();
       return {
-        eventId: event?.id || null,
+        eventId: event?.id ?? null,
         action: 'suppressed',
         reason: `blocked_by_${blocker.effect}`,
         wokeModel: false,
         rereadRecords: [],
+        missingRecordIds: [],
         blockingConstraintId: blocker.id,
         blockingSourceEventId: blocker.sourceEventId
       };
@@ -77,74 +150,123 @@ export class ActivationPipeline {
 
     const activeConstraints = this.ledger.query(scope);
     const rereadRecords = [];
+    const missingRecordIds = [];
     const loadedIds = new Set(Array.isArray(event?.loadedRecordIds) ? event.loadedRecordIds : []);
     if (typeof archiveLookup === 'function') {
-      const missingIds = [];
+      const requested = [];
       for (const c of activeConstraints) {
         for (const recId of c.requiredRecords) {
-          if (recId && !loadedIds.has(recId)) missingIds.push(recId);
+          if (recId && !loadedIds.has(recId)) requested.push(recId);
         }
       }
-      if (missingIds.length > 0) {
-        const fetched = archiveLookup([...new Set(missingIds)]) || [];
-        rereadRecords.push(...fetched);
+      const uniqueRequested = [...new Set(requested)];
+      if (uniqueRequested.length > 0) {
+        const fetched = archiveLookup(uniqueRequested);
+        if (fetched && typeof fetched.then === 'function') {
+          throw new TypeError('archiveLookup must be synchronous in ActivationPipeline.process()');
+        }
+        const validRows = Array.isArray(fetched) ? fetched.filter(Boolean) : [];
+        rereadRecords.push(...validRows);
+        const foundIds = new Set(validRows.map(r => String(r?.id ?? '')));
+        for (const id of uniqueRequested) if (!foundIds.has(String(id))) missingRecordIds.push(id);
         this.metrics.rereadsPerformed++;
       }
     }
 
-    this.metrics.modelWakes++;
     const decision = typeof decide === 'function'
-      ? decide({ event, signals: gateResult.signals, constraints: activeConstraints, rereadRecords })
-      : { trigger: activeConstraints.some(c => c.effect === 'notify_on_shift') || gateResult.signals.includes('confirm_or_approve'), urgent: gateResult.urgent };
+      ? decide({ event, signals: gateResult.signals, constraints: activeConstraints, rereadRecords, missingRecordIds })
+      : {
+          trigger: !gateResult.signals.includes('retract_or_cancel') &&
+            (activeConstraints.some(c => c.effect === 'notify_on_shift') || gateResult.signals.includes('confirm_or_approve')),
+          urgent: gateResult.urgent
+        };
+    if (decision && typeof decision.then === 'function') {
+      throw new TypeError('decide callback must be synchronous in ActivationPipeline.process()');
+    }
+
+    gateResult.commit();
+    this.metrics.modelWakes++;
 
     if (!decision?.trigger) {
       return {
-        eventId: event?.id || null,
+        eventId: event?.id ?? null,
         action: 'silent',
         reason: 'model_declined',
         wokeModel: true,
         rereadRecords,
+        missingRecordIds,
         blockingConstraintId: null
       };
     }
 
-    if (!decision.urgent && this.#isAttentionSuppressed(event?.at || event?.providerAt)) {
-      this.metrics.suppressedByAttention++;
-      return {
-        eventId: event?.id || null,
-        action: 'deferred',
-        reason: 'attention_budget_or_quiet_hours',
-        wokeModel: true,
-        rereadRecords,
-        blockingConstraintId: null
-      };
+    if (!decision.urgent) {
+      const attentionReason = this.#attentionSuppressionReason(eventMs);
+      if (attentionReason) {
+        if (attentionReason === 'quiet_hours_deferred') this.metrics.suppressedByQuietHours++;
+        else this.metrics.suppressedByAttention++;
+        return {
+          eventId: event?.id ?? null,
+          action: 'deferred',
+          reason: attentionReason,
+          wokeModel: true,
+          rereadRecords,
+          missingRecordIds,
+          blockingConstraintId: null
+        };
+      }
     }
 
-    const slaBreached = Boolean(event?.deadlineAt && event?.deliveredAt && Date.parse(event.deliveredAt) > Date.parse(event.deadlineAt));
+    const deadlineMs = parseEpochMs(event?.deadlineAt);
+    const deliveredMs = parseEpochMs(event?.deliveredAt);
+    const slaBreached = deadlineMs !== null && deliveredMs !== null && deliveredMs > deadlineMs;
     if (slaBreached) this.metrics.slaBreaches++;
 
-    this.interruptionsSent++;
+    this.interruptionTimestamps.push(eventMs ?? Date.now());
     this.metrics.triggersEmitted++;
     return {
-      eventId: event?.id || null,
+      eventId: event?.id ?? null,
       action: 'trigger',
       reason: decision.reason || 'verified_trigger',
       wokeModel: true,
       rereadRecords,
+      missingRecordIds,
       blockingConstraintId: null,
       slaBreached,
       constraintsCited: activeConstraints.map(c => c.sourceEventId).filter(Boolean)
     };
   }
 
-  #isAttentionSuppressed(isoTimestamp) {
-    if (this.interruptionsSent >= this.maxInterruptionsPerWindow) return true;
-    if (!this.quietHours || !isoTimestamp) return false;
-    const date = new Date(isoTimestamp);
-    if (Number.isNaN(date.getTime())) return false;
-    const hour = date.getUTCHours();
+  exportState() {
+    return {
+      version: 1,
+      gate: this.gate.exportState(),
+      ledger: this.ledger.exportState(),
+      interruptionTimestamps: [...this.interruptionTimestamps],
+      metrics: { ...this.metrics }
+    };
+  }
+
+  importState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    if (snapshot.gate) this.gate.importState(snapshot.gate);
+    if (snapshot.ledger) this.ledger.importState(snapshot.ledger);
+    if (Array.isArray(snapshot.interruptionTimestamps)) this.interruptionTimestamps = [...snapshot.interruptionTimestamps];
+    if (snapshot.metrics && typeof snapshot.metrics === 'object') Object.assign(this.metrics, snapshot.metrics);
+  }
+
+  #attentionSuppressionReason(eventMs) {
+    const now = eventMs ?? Date.now();
+    this.interruptionTimestamps = this.interruptionTimestamps.filter(ts => now - ts < this.attentionWindowMs);
+    if (this.interruptionTimestamps.length >= this.maxInterruptionsPerWindow) return 'attention_budget_exhausted';
+    if (!this.quietHours || this.quietHours.startHour === this.quietHours.endHour) return null;
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hourCycle: 'h23',
+      timeZone: this.quietHours.timeZone
+    }).format(new Date(now));
+    const hour = Number(hourStr);
     const { startHour, endHour } = this.quietHours;
-    if (startHour < endHour) return hour >= startHour && hour < endHour;
-    return hour >= startHour || hour < endHour;
+    const inQuiet = startHour < endHour ? (hour >= startHour && hour < endHour) : (hour >= startHour || hour < endHour);
+    return inQuiet ? 'quiet_hours_deferred' : null;
   }
 }

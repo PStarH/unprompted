@@ -17,8 +17,10 @@ export function validatePairAssessment(result, events) {
     || result.reevaluationCondition != null && !bounded(result.reevaluationCondition, 300)) return null;
   const byId = new Map(events.map(event => [event.id, unquotedMessageFields(event.payload)]));
   for (const item of result.evidence) {
-    if (!exactKeys(item, ['eventId', 'field', 'quote']) || !byId.has(item.eventId) || !['subject', 'body'].includes(item.field) || !bounded(item.quote, 300)
-      || !String(byId.get(item.eventId)[item.field] || '').includes(item.quote)) return null;
+    if (!exactKeys(item, ['eventId', 'field', 'quote']) || !byId.has(item.eventId) || !['subject', 'body'].includes(item.field) || !bounded(item.quote, 300)) return null;
+    const source = String(byId.get(item.eventId)[item.field] || '').replace(/\s+/g, ' ').trim();
+    const quote = item.quote.replace(/\s+/g, ' ').trim();
+    if (quote.length < Math.min(8, source.length) || !source.includes(quote)) return null;
   }
   if (result.outcome !== 'UNRELATED') {
     if (!bounded(result.summary, 500) || !events.every(event => result.evidence.some(item => item.eventId === event.id))) return null;

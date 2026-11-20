@@ -239,7 +239,7 @@ function optionalCached(usage, detailsField) {
       if (nested === null || nested > 0) return nested;
     }
   }
-  if (Object.hasOwn(usage, 'prompt_cache_hit_tokens') && usage.prompt_cache_hit_tokens !== undefined) {
+  if (Object.hasOwn(usage, 'prompt_cache_hit_tokens') && usage.prompt_cache_hit_tokens !== undefined && usage.prompt_cache_hit_tokens !== null) {
     return tokenCount(usage.prompt_cache_hit_tokens);
   }
   return 0;

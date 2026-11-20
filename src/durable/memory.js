@@ -49,6 +49,7 @@ export function lexicalEmbedding(text, dimensions = LOCAL_EMBEDDING.dimensions) 
 }
 const encodeBlob = vector => { const buffer = Buffer.alloc(vector.length * 4); vector.forEach((number, i) => buffer.writeFloatLE(number, i * 4)); return buffer; };
 const dotBuffer = (left, buffer) => {
+  if ((buffer.byteLength & 3) !== 0) return 0;
   const len = buffer.byteLength >>> 2;
   if (left.length !== len) return 0;
   let score = 0;
@@ -56,7 +57,8 @@ const dotBuffer = (left, buffer) => {
     const view = new Float32Array(buffer.buffer, buffer.byteOffset, len);
     for (let i = 0; i < len; i++) score += left[i] * view[i];
   } else {
-    for (let i = 0; i < len; i++) score += left[i] * buffer.readFloatLE(i << 2);
+    const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    for (let i = 0; i < len; i++) score += left[i] * view.getFloat32(i << 2, true);
   }
   return score;
 };
@@ -174,7 +176,7 @@ export class HybridMemory {
     }
     const key = json([query, scopes, limit, this.encoder.id, version]);
     const filterCached = results => { if (!results.length) return []; const ok = this.eligible(results.map(row => row.id)); return results.filter(row => ok.has(row.id)); };
-    if (this.cache.has(key)) return structuredClone(filterCached(this.cache.get(key)));
+    if (this.cache.has(key)) { const cached = this.cache.get(key); const filtered = filterCached(cached); if (filtered.length === cached.length) return structuredClone(filtered); this.cache.delete(key); }
     const at = iso(this.database.now());
     const scopeSql = ["m.scope_type='global'", ...scopes.map(() => '(m.scope_type=? AND m.scope_key=?)')].join(' OR ');
     const scopeArgs = scopes.flatMap(scope => [scope.type, scope.key]);

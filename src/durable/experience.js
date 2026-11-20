@@ -496,7 +496,7 @@ export class ExperienceService {
         else if (['explicit_acceptance', 'verified_consumption', 'similar_content_consumption'].includes(kind)) this.db.prepare('UPDATE experiences SET positive_evidence_count=positive_evidence_count+1,updated_at=? WHERE id=? AND revision=?').run(at, experience.id, attributedRevision);
         if (kind === 'implicit_override') {
           const count = this.db.prepare("SELECT COUNT(DISTINCT independent_key) n FROM experience_evidence WHERE experience_id=? AND experience_revision=? AND evidence_kind='implicit_override'").get(experience.id, experience.revision).n;
-          if (count >= this.policy.repeatedOverrides) this.db.prepare("UPDATE experiences SET status='needs_revalidation',last_negative_at=?,updated_at=? WHERE id=?").run(at, at, experience.id);
+          if (count >= this.policy.repeatedOverrides) { this.db.prepare("UPDATE experiences SET status='needs_revalidation',revision=revision+1,last_negative_at=?,updated_at=? WHERE id=?").run(at, at, experience.id); this.database.bump('context_version'); }
         }
       }
       if (kind !== 'silence' && this.jobs) {
@@ -554,8 +554,8 @@ export class ExperienceService {
       // into a new attestation.
       const trial = this.currentTrialPass(experience, { now });
       const nextRevision = experience.revision + 1, at = iso(now);
-      const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='candidate'")
-        .run(at, id, expectedRevision);
+      if (this.sourceUnavailable(id) || this.sourceRevoked(id)) throw durableError('PROMOTION_INELIGIBLE', 'Experience provenance is unavailable or revoked.', 409); const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,last_verified_at=COALESCE(last_verified_at,?),updated_at=? WHERE id=? AND revision=? AND status='candidate'")
+        .run(at, at, id, expectedRevision);
       if (!changed.changes) throw durableError('EXPERIENCE_CHANGED', 'The Experience revision changed during promotion.');
       const promoted = this.get(id);
       // The promoted revision is versioned in this same transaction. It never
@@ -609,8 +609,8 @@ export class ExperienceService {
       const trial = this.#validTrialRow(experience, digest, now);
       if (!trial) throw durableError('ADOPTION_UNTESTED', 'A current passing offline evaluation with an independent scenario is required before adoption.');
       const nextRevision = experience.revision + 1, at = iso(now);
-      const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='candidate'")
-        .run(at, id, expectedRevision);
+      const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,last_verified_at=?,updated_at=? WHERE id=? AND revision=? AND status='candidate'")
+        .run(at, at, id, expectedRevision);
       if (!changed.changes) throw durableError('EXPERIENCE_CHANGED', 'The Experience revision changed during adoption.');
       const adopted = this.get(id);
       this.#snapshotContent(adopted, 'adopt', { parentRevision: latest.revision });
@@ -750,7 +750,7 @@ export function arbitrateExperiences({ safety = [], currentUser = [], policies =
   const decisions = [], conflicts = [];
   for (const [directiveKey, group] of groups) {
     group.sort((a, b) => a.authority - b.authority || (b.priority || 0) - (a.priority || 0) || (b.specificity || 0) - (a.specificity || 0));
-    const first = group[0], peers = group.filter(record => record.authority === first.authority && (record.priority || 0) === (first.priority || 0));
+    const first = group[0], peers = group.filter(record => record.authority === first.authority && (record.priority || 0) === (first.priority || 0) && (record.specificity || 0) === (first.specificity || 0));
     if (new Set(peers.map(record => canonical(record.effect))).size > 1) conflicts.push({ directiveKey, ids: peers.map(record => record.id), requiresClarification: true });
     else decisions.push({ directiveKey, record: first, advisoryOnly: first.authority >= 6 || first.advisoryOnly === true, effect: first.effect });
   }

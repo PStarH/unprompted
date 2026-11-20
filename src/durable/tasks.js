@@ -41,8 +41,8 @@ export class DurableTasks {
         .run(randomUUID(), taskId, signalType, idempotencyKey, next, at).changes;
       if (!added) return false;
       const data = taskProjection(row);
-      mutate(data);
-      if (data?.then) throw new TypeError('Control signals must not await I/O.');
+      const result = mutate(data);
+      if (result?.then) throw new TypeError('Control signals must not await I/O.');
       this.db.prepare('UPDATE tasks SET data_json=?,status=?,input_version=?,dirty=1,version=version+1,updated_at=? WHERE id=? AND version=?')
         .run(json(data), data.status || row.status, next, at, taskId, row.version);
       if (row.situation_id && data.status !== row.status) this.situations.bump(row.situation_id);

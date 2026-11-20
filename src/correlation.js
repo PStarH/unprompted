@@ -194,14 +194,14 @@ export function correlate(request, document) {
   }
 
   const participants = participantNames(request);
-  const participantInDocument = participants.filter(name => tokens(`${title} ${content}`).includes(name));
+  const docTokenSet = participants.length ? new Set([...tokens(title), ...tokens(content)]) : null;
+  const participantInDocument = docTokenSet ? participants.filter(name => docTokenSet.has(name)) : [];
   if (participantInDocument.length) {
     addIdentity('participant', `A request participant (${participantInDocument.join(', ')}) appears in the document.`);
   }
 
   // ---------------------------------------------------------------- topical
-  const deliverableInTitle = request.deliverable &&
-    new RegExp(`\\b${escapeRegex(request.deliverable)}\\b`, 'i').test(title);
+  const deliverableInTitle = Boolean(request.deliverable && containsWord(title, request.deliverable));
   if (deliverableInTitle) addTopical('deliverable_in_title', `The title names it as a ${request.deliverable}.`);
 
   if (document.kind && request.deliverable &&

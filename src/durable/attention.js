@@ -65,7 +65,7 @@ export class AttentionBudget {
    * page (at most 30 rows) is materialised in JavaScript.
    */
   #duePage(now, { interactiveOnly = false, cursor = null, excludeId = null } = {}) {
-    const filters = ["d.state IN ('pending','digest')", 'd.not_before<=?'];
+    const filters = ["d.state='pending'", 'd.not_before<=?'];
     const parameters = [iso(now), iso(now)];
     if (interactiveOnly) filters.push("d.class='interactive'");
     if (excludeId) { filters.push('d.id<>?'); parameters.push(excludeId); }
@@ -118,7 +118,7 @@ export class AttentionBudget {
     const state = deferred ? interactiveOff || ['informational', 'digest'].includes(notificationClass) ? 'digest' : 'pending' : 'delivered';
     // A digest row is not waiting for a slot, so it gets no wake-up time;
     // releaseDue() only selects rows whose not_before has arrived.
-    const notBefore = deferred && !interactiveOff ? iso(Math.max(now + this.options.digestWindowMs, last ? Date.parse(last) + this.options.minIntervalMs : 0)) : null;
+    const notBefore = state === 'pending' ? iso(Math.max(now + this.options.digestWindowMs, last ? Date.parse(last) + this.options.minIntervalMs : 0)) : null;
     return { deferred, state, notBefore, last, interactiveOff };
   }
   offer(notification, { class: notificationClass = 'interactive', criticalConfigured = false, issueKey = notification.dedupeKey || notification.id, candidateId = null } = {}) {
@@ -224,6 +224,7 @@ export class AttentionBudget {
     const unchangedLegacyWindow = stored && stored.startHour === stored.endHour && sameWindow(stored, supplied);
     if (supplied && supplied.startHour === supplied.endHour && !unchangedLegacyWindow) throw durableError('INVALID_ATTENTION_POLICY', 'Quiet hours need different start and end hours.', 400);
     this.database.atomic(() => {
+      if (this.options.maxInteractivePerHour === 0 && next.maxInteractivePerHour > 0) this.db.prepare("UPDATE notification_deliveries SET state='pending',not_before=? WHERE class='interactive' AND state='digest' AND not_before IS NULL").run(iso(this.database.now()));
       this.database.set('attention_policy', json(next));
       for (const key of ['maxInteractivePerHour', 'minIntervalMs']) if (Object.hasOwn(options, key)) {
         const current = parse(this.database.get(`rsi_config:${key}`, 'null')) || { version: 0 };

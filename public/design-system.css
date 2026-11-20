@@ -400,7 +400,7 @@ html[data-style="compact"] #taskContent[data-mode="field"] .ws-field .ws-task-se
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 10;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -437,12 +437,12 @@ html[data-style="compact"] #taskContent[data-mode="field"] .ws-field .ws-task-se
   border-radius: var(--ds-radius);
   background: var(--surface);
 }
-.v12-row + .v12-row {
-  margin-top: 10px;
-}
+.v12-row + .v12-row { margin-top: 10px; }
+.v12-row > div .v12-row-actions { margin-top: 10px; }
 .v12-row-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
-}
+  }
+
+html[data-motion="reduce"] .ws-task-select { transition: none !important; }

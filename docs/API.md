@@ -87,6 +87,8 @@ permissions.
 | POST | `/api/tasks/:id/artifacts` | `grantId`, exact `reviewToken`, plus `title` and `body` for pages/notes; mail uses the task's prepared reply. Returns 202 and a queued request, not a verified write |
 | POST | `/api/tasks/:id/prepared-work/accept` | Exact `preparedWorkReviewToken` as `reviewToken`; accept the current local standing-goal draft/brief and finish this follow-up. Records one explicit acceptance; performs no provider write |
 | POST | `/api/tasks/:id/prepared-work/retry` | Current `inputVersion`; retry an active standing-goal preparation. Returns 202 with `jobId` and `state`; paused, stale or closed work returns 409 |
+| POST | `/api/tasks/:id/resume-yield` | `expectedVersion`; resume a task previously yielded to the user |
+| POST | `/api/tasks/:id/artifacts/:artifactId/undo` | Undo a reversible local artifact action by `artifactId` |
 | GET | `/api/situations` | Bounded list of active evidence-backed Situations; tasks expose their `situationId` when linked |
 | GET | `/api/standing-intents` | Saved standing goals and their versions |
 | POST | `/api/standing-intents` | `confirmed:true`, `description`, `desiredOutcome`, bounded `prefilter`, optional `predicate`, `scope`, `autonomy`, `budget`, `expiresAt`; external writes remain prohibited |

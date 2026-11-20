@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 
+const CJK_SCRIPT_RE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u;
 const SEMANTIC_SIGNAL_PATTERNS = Object.freeze([
-  ['schedule_or_date', /\b(\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|deadline|due|deliver(?:y|ed)?|shift(?:ed)?|reschedul(?:e|ed)|delay(?:ed)?)\b/i],
-  ['retract_or_cancel', /\b(cancel(?:led|ed)?|retract(?:ed)?|withdraw(?:n)?|revoke(?:d)?|hold|pause(?:d)?|abort(?:ed)?|do\s+not\s+(?:confirm|book|send|prepare))\b/i],
-  ['confirm_or_approve', /\b(confirm(?:ed)?|approv(?:e|ed)|ready|finalize(?:d)?|ship(?:ped)?|send|notify)\b/i],
-  ['standing_rule', /\b(standing\s+rule|always|never|whenever|if\s+the\s+delivery|policy\s+hold|must\s+notify)\b/i],
-  ['numeric_or_money', /([$€£¥]\s?\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s?(?:usd|eur|gbp|%|days?|hours?|minutes?)\b)/i]
+  ['schedule_or_date', /\b(\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|deadline|due|deliver(?:y|ed)?|shift(?:ed)?|reschedul(?:e|ed)|delay(?:ed)?)\b|明天|下周|周五|周一|截止|交货|延期|改期/iu],
+  ['retract_or_cancel', /\b(cancel(?:led|ed|ing)?|retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?|hold|pause(?:d)?|abort(?:ed|ing)?|do\s+not\s+(?:confirm|book|send|prepare|ship|pay|merge)|don't\s+(?:confirm|book|send|prepare|ship|pay|merge))\b|取消|撤回|撤销|暂停|停止|不要(?:确认|发送|预订|付款)/iu],
+  ['confirm_or_approve', /\b(confirm(?:ed)?|approv(?:e|ed)|ready|finalize(?:d)?|ship(?:ped)?|send|notify)\b|确认|批准|通知|发送/iu],
+  ['standing_rule', /\b(standing\s+rule|always|never|whenever|if\s+the\s+delivery|policy\s+hold|must\s+notify)\b|规则|每当|必须通知|一律/iu],
+  ['numeric_or_money', /([$€£¥]\s?\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s?(?:usd|eur|gbp|cny|rmb|%|days?|hours?|minutes?)\b|\d+\s*(?:元|万|天|小时|分钟))/iu]
 ]);
 
 function normalizeForHash(text) {
@@ -17,14 +18,14 @@ function hashText(text) {
 }
 
 function tokenizeWords(text) {
-  return String(text || '').toLowerCase().match(/[a-z0-9$€£¥:._-]+/g) || [];
+  return String(text || '').toLowerCase().match(/[\p{L}\p{N}$€£¥:._-]+/gu) || [];
 }
 
 function levenshteinBounded(a, b, maxDist = 2) {
   if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
-    let curr = [i];
+    const curr = [i];
     let rowMin = i;
     for (let j = 1; j <= b.length; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
@@ -36,6 +37,26 @@ function levenshteinBounded(a, b, maxDist = 2) {
     for (let j = 0; j < prev.length; j++) prev[j] = curr[j];
   }
   return prev[b.length];
+}
+
+export function parseVersion(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function parseEpochMs(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value > 0 && value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    const num = Number(value.trim());
+    return num > 0 && num < 1e12 ? num * 1000 : num;
+  }
+  const ms = Date.parse(String(value || ''));
+  return Number.isFinite(ms) ? ms : null;
 }
 
 export function extractSemanticSignals(text) {
@@ -51,10 +72,11 @@ export function isCosmeticOrTypoEdit(previousText, nextText) {
   const prevNorm = normalizeForHash(previousText);
   const nextNorm = normalizeForHash(nextText);
   if (prevNorm === nextNorm) return true;
+  if (CJK_SCRIPT_RE.test(prevNorm) || CJK_SCRIPT_RE.test(nextNorm)) return false;
 
   const prevTokens = tokenizeWords(prevNorm);
   const nextTokens = tokenizeWords(nextNorm);
-  if (prevTokens.length !== nextTokens.length) return false;
+  if (prevTokens.length === 0 || prevTokens.length !== nextTokens.length) return false;
 
   const changedPairs = [];
   for (let i = 0; i < prevTokens.length; i++) {
@@ -64,17 +86,13 @@ export function isCosmeticOrTypoEdit(previousText, nextText) {
   if (changedPairs.length > 2) return false;
 
   for (const [a, b] of changedPairs) {
+    if (a.length < 4 || b.length < 4) return false;
     if (/\d/.test(a) || /\d/.test(b)) return false;
     if (extractSemanticSignals(a).length > 0 || extractSemanticSignals(b).length > 0) return false;
-    if (levenshteinBounded(a, b, 2) > 2) return false;
+    const allowed = Math.min(a.length, b.length) >= 7 ? 2 : 1;
+    if (levenshteinBounded(a, b, allowed) > allowed) return false;
   }
   return true;
-}
-
-function parseEpochMs(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  const ms = Date.parse(String(value || ''));
-  return Number.isFinite(ms) ? ms : null;
 }
 
 export class ActivationGate {
@@ -84,68 +102,137 @@ export class ActivationGate {
     this.watermarks = new Map();
     this.seenEventIds = new Set();
     this.pendingByObject = new Map();
-    this.stats = { evaluated: 0, droppedDuplicate: 0, droppedStale: 0, droppedCosmetic: 0, coalesced: 0, wakes: 0 };
+    this.stats = { evaluated: 0, droppedDuplicate: 0, droppedStale: 0, droppedCosmetic: 0, coalesced: 0, flushed: 0, wakes: 0 };
   }
 
-  evaluate(event) {
+  evaluate(event, { commit = true } = {}) {
     this.stats.evaluated++;
-    const eventId = String(event?.id || '');
+    const eventId = event?.id !== undefined && event?.id !== null ? String(event.id) : '';
     if (eventId && this.seenEventIds.has(eventId)) {
       this.stats.droppedDuplicate++;
-      return { decision: 'silent', reason: 'duplicate_event_id', wakeModel: false, signals: [] };
+      return { decision: 'silent', reason: 'duplicate_event_id', wakeModel: false, signals: [], commit: () => {} };
     }
 
-    const objectKey = `${event?.source || 'unknown'}:${event?.objectId || eventId}`;
-    const version = Number.isFinite(Number(event?.version)) ? Number(event.version) : null;
-    const providerMs = parseEpochMs(event?.providerAt ?? event?.at);
+    const rawObjectId = event?.objectId ?? event?.object ?? eventId;
+    const objectKey = rawObjectId !== '' ? `${event?.source || 'unknown'}:${rawObjectId}` : null;
+    const version = parseVersion(event?.version);
+    const providerMs = parseEpochMs(event?.providerAt ?? event?.provider_at ?? event?.at);
     const text = String(event?.text ?? event?.body ?? event?.content ?? '');
     const textHash = hashText(text);
-    const prev = this.watermarks.get(objectKey);
+    const prev = objectKey ? this.watermarks.get(objectKey) : undefined;
 
     if (prev) {
       const versionStale = version !== null && prev.version !== null && version < prev.version;
       const timestampStale = providerMs !== null && prev.providerMs !== null && providerMs < prev.providerMs;
       if (versionStale || (version === null && timestampStale)) {
-        if (eventId) this.#rememberEventId(eventId);
+        const commitSilent = () => { if (eventId) this.#rememberEventId(eventId); };
+        if (commit) commitSilent();
         this.stats.droppedStale++;
-        return { decision: 'silent', reason: 'stale_reordered_version', wakeModel: false, signals: [] };
+        return { decision: 'silent', reason: 'stale_reordered_version', wakeModel: false, signals: [], commit: commitSilent };
       }
       if (version === prev.version && textHash === prev.textHash) {
-        if (eventId) this.#rememberEventId(eventId);
+        const commitSilent = () => { if (eventId) this.#rememberEventId(eventId); };
+        if (commit) commitSilent();
         this.stats.droppedDuplicate++;
-        return { decision: 'silent', reason: 'identical_content_hash', wakeModel: false, signals: [] };
+        return { decision: 'silent', reason: 'identical_content_hash', wakeModel: false, signals: [], commit: commitSilent };
       }
       if (isCosmeticOrTypoEdit(prev.text, text)) {
-        this.#setWatermark(objectKey, { version: version ?? prev.version, providerMs: providerMs ?? prev.providerMs, textHash, text });
-        if (eventId) this.#rememberEventId(eventId);
+        const commitCosmetic = () => {
+          this.#setWatermark(objectKey, { version: version ?? prev.version, providerMs: providerMs ?? prev.providerMs, textHash, text });
+          if (eventId) this.#rememberEventId(eventId);
+        };
+        if (commit) commitCosmetic();
         this.stats.droppedCosmetic++;
-        return { decision: 'silent', reason: 'typo_or_cosmetic_edit', wakeModel: false, signals: [] };
+        return { decision: 'silent', reason: 'typo_or_cosmetic_edit', wakeModel: false, signals: [], commit: commitCosmetic };
       }
     }
 
     const signals = extractSemanticSignals(text);
-    this.#setWatermark(objectKey, { version, providerMs, textHash, text });
-    if (eventId) this.#rememberEventId(eventId);
+    const mergedWatermark = {
+      version: version ?? prev?.version ?? null,
+      providerMs: providerMs ?? prev?.providerMs ?? null,
+      textHash,
+      text
+    };
+    const commitFn = () => {
+      if (objectKey) this.#setWatermark(objectKey, mergedWatermark);
+      if (eventId) this.#rememberEventId(eventId);
+    };
 
     if (signals.length === 0 && event?.forceWake !== true) {
+      if (commit) commitFn();
       this.stats.droppedCosmetic++;
-      return { decision: 'silent', reason: 'no_semantic_signal', wakeModel: false, signals: [] };
+      return { decision: 'silent', reason: 'no_semantic_signal', wakeModel: false, signals: [], commit: commitFn };
     }
 
     const urgent = signals.includes('retract_or_cancel') || Boolean(event?.urgent);
-    if (this.coalesceWindowMs > 0 && !urgent && providerMs !== null) {
+
+    if (this.coalesceWindowMs > 0 && !urgent && objectKey && providerMs !== null) {
       const pending = this.pendingByObject.get(objectKey);
-      if (pending && providerMs - pending.firstMs <= this.coalesceWindowMs) {
-        pending.latestEvent = event;
-        pending.count += 1;
+      if (pending && providerMs >= pending.firstMs && providerMs - pending.firstMs <= this.coalesceWindowMs) {
+        const commitCoalesced = () => {
+          commitFn();
+          pending.latestEvent = event;
+          pending.latestSignals = signals;
+          pending.count += 1;
+        };
+        if (commit) commitCoalesced();
         this.stats.coalesced++;
-        return { decision: 'coalesced', reason: 'microbatch_window', wakeModel: false, signals };
+        return { decision: 'coalesced', reason: 'microbatch_window', wakeModel: false, urgent: false, signals, commit: commitCoalesced };
       }
-      this.pendingByObject.set(objectKey, { firstMs: providerMs, latestEvent: event, count: 1 });
+      const commitWakeWithWindow = () => {
+        commitFn();
+        if (pending && pending.count > 1 && providerMs - pending.firstMs > this.coalesceWindowMs) {
+          this.pendingByObject.delete(objectKey);
+        }
+        this.#setPending(objectKey, { firstMs: providerMs, latestEvent: event, latestSignals: signals, count: 1 });
+      };
+      if (commit) commitWakeWithWindow();
+      this.stats.wakes++;
+      return { decision: 'wake', reason: 'semantic_change', wakeModel: true, urgent: false, signals, commit: commitWakeWithWindow };
     }
 
+    const commitWake = () => {
+      if (urgent && objectKey) this.pendingByObject.delete(objectKey);
+      commitFn();
+    };
+    if (commit) commitWake();
     this.stats.wakes++;
-    return { decision: 'wake', reason: urgent ? 'urgent_semantic_signal' : 'semantic_change', wakeModel: true, urgent, signals };
+    return { decision: 'wake', reason: urgent ? 'urgent_semantic_signal' : 'semantic_change', wakeModel: true, urgent, signals, commit: commitWake };
+  }
+
+  flush(nowMs) {
+    const now = parseEpochMs(nowMs);
+    if (now === null) return [];
+    const ready = [];
+    for (const [key, pending] of this.pendingByObject.entries()) {
+      if (now - pending.firstMs > this.coalesceWindowMs) {
+        this.pendingByObject.delete(key);
+        if (pending.count > 1) {
+          this.stats.flushed++;
+          ready.push({ objectKey: key, event: pending.latestEvent, signals: pending.latestSignals, coalescedCount: pending.count - 1 });
+        }
+      }
+    }
+    return ready;
+  }
+
+  exportState() {
+    return {
+      version: 1,
+      watermarks: [...this.watermarks.entries()],
+      seenEventIds: [...this.seenEventIds],
+      pendingByObject: [...this.pendingByObject.entries()],
+      stats: { ...this.stats }
+    };
+  }
+
+  importState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    this.watermarks = new Map(Array.isArray(snapshot.watermarks) ? snapshot.watermarks : []);
+    this.seenEventIds = new Set(Array.isArray(snapshot.seenEventIds) ? snapshot.seenEventIds : []);
+    this.pendingByObject = new Map(Array.isArray(snapshot.pendingByObject) ? snapshot.pendingByObject : []);
+    if (snapshot.stats && typeof snapshot.stats === 'object') Object.assign(this.stats, snapshot.stats);
   }
 
   #setWatermark(key, record) {
@@ -156,8 +243,20 @@ export class ActivationGate {
     this.watermarks.set(key, record);
   }
 
+  #setPending(key, record) {
+    if (this.pendingByObject.size >= this.maxTrackedObjects && !this.pendingByObject.has(key)) {
+      const oldest = this.pendingByObject.keys().next().value;
+      if (oldest !== undefined) this.pendingByObject.delete(oldest);
+    }
+    this.pendingByObject.set(key, record);
+  }
+
   #rememberEventId(id) {
-    if (this.seenEventIds.size >= this.maxTrackedObjects * 2) this.seenEventIds.clear();
+    const cap = this.maxTrackedObjects * 2;
+    if (this.seenEventIds.size >= cap && !this.seenEventIds.has(id)) {
+      const oldest = this.seenEventIds.values().next().value;
+      if (oldest !== undefined) this.seenEventIds.delete(oldest);
+    }
     this.seenEventIds.add(id);
   }
 }

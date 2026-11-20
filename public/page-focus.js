@@ -464,7 +464,7 @@ function enhanceDetails(root) {
     }) });
   }
 }
-for (const id of ['taskContent', 'attentionContent', 'memoryContent', 'connectorContent', 'taskContextContent']) {
+for (const id of ['taskContent', 'attentionNotices', 'memoryContent', 'connectorContent', 'taskContextContent']) {
   const root = document.getElementById(id);
   if (!root) continue;
   // A persistent dialog body can receive new application markup.

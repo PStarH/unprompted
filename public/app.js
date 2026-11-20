@@ -402,7 +402,6 @@ function renderMetrics(metrics) {
     rows.push(
       [copy('Pending decisions'), String(metrics.management.pendingDecisions ?? 0), copy('Unresolved notices and approvals, counted once.')],
       [copy('Active days'), ui`${metrics.management.activeDays?.last7 ?? 0} / 7 · ${metrics.management.activeDays?.last30 ?? 0} / 30`, copy('Days with an explicit decision or correction, not page views.')],
-      [copy('Recorded misses'), String(metrics.management.missedItems ?? 0), copy('Items you reported as missed; this is not a recall rate.')],
       [copy('Explicit approvals'), String(metrics.attention?.explicitApprovals ?? 0), copy('Approved outbound actions and document patches.')],
       [copy('Corrective feedback'), String(metrics.attention?.takeoverBreakdown?.corrections ?? 0), copy('Recorded scope corrections; these remain user controlled.')]
     );
@@ -2350,6 +2349,7 @@ document.addEventListener('keydown', event => {
   if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
     const tabs = [...document.querySelectorAll('[data-filter]')];
+    if (!tabs.length) return;
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     setFilter(tabs[index].dataset.filter); tabs[index].focus(); return;
   }

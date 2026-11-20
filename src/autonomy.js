@@ -71,7 +71,7 @@ export class Autonomy {
       if (ledger) {
         const configured = ledger.configureAutonomyBudget({grantId:spendingId,autonomyGrantId:grant.id,scope:mode === 'task' ? 'task':'workspace',taskId,currency,capMicros,expiresAt:grant.moneyBudget.expiresAt});
         grant.moneyBudget.version = configured.version;
-        this.engine.durableRuntime.jobs.startBudgetWake({key:`autonomy-money:${spendingId}:v${configured.version}`,kind:'model',...(mode==='task'?{taskId}:{})});
+        this.engine.durableRuntime.jobs.startBudgetWake({key:`autonomy-money:${spendingId}:v${configured.version}`,kind:'transaction',grantId:spendingId,...(mode==='task'?{taskId}:{})});
       }
       // Replacing a lease revokes it, including operations queued under its ID.
       state.autonomyGrants = (state.autonomyGrants || []).filter(item => item.status === 'active');
@@ -106,7 +106,7 @@ export class Autonomy {
     const state = this.engine.store.state;
     for (const task of Object.values(state.tasks)) {
       const grant = this.forTask(task.id);
-      if (!grant || this.runningTasks.has(task.id) || task.control?.paused || task.guidanceReviewRequired || task.contextReadRequired || task.pendingCommitmentChange) continue;
+      if (!grant || this.runningTasks.has(task.id) || task.control?.paused || task.yieldState === 'YIELDED_TO_USER' || task.guidanceReviewRequired || task.contextReadRequired || task.pendingCommitmentChange) continue;
       if (task.lastLiveAttemptClass === 'user_attested_absent') continue;
       const latestPatch = Object.values(state.documentPatches || {}).filter(item => item.taskId === task.id).at(-1);
       const patch = latestPatch?.status === 'prepared' ? latestPatch : null;

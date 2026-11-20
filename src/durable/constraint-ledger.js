@@ -1,3 +1,5 @@
+import { parseEpochMs } from './activation-gate.js';
+
 const EFFECT_PRECEDENCE = Object.freeze({
   cancel: 6,
   retract: 5,
@@ -10,30 +12,24 @@ const EFFECT_PRECEDENCE = Object.freeze({
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
 
 function normalizeKey(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function parseMs(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  const ms = Date.parse(String(value || ''));
-  return Number.isFinite(ms) ? ms : null;
+  return String(value ?? '').trim().toLowerCase();
 }
 
 export function extractConstraintFromEvent(event) {
   const text = String(event?.text ?? event?.body ?? event?.content ?? '');
   if (!text) return null;
-  const targetObjectId = String(event?.targetObjectId || event?.objectId || '').trim();
-  const entityKey = normalizeKey(event?.entityKey || event?.subjectEntity || targetObjectId);
+  const targetObjectId = String(event?.targetObjectId ?? event?.objectId ?? event?.object ?? '').trim();
+  const entityKey = normalizeKey(event?.entityKey ?? event?.subjectEntity ?? targetObjectId);
   if (!entityKey && !targetObjectId) return null;
 
   let effect = null;
-  if (/\b(cancel(?:led|ed)?|abort(?:ed)?)\b/i.test(text) && /\b(do not|don't|stop|cancelled|canceled)\b/i.test(text)) {
+  if (/(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu.test(text) && !/(?:\b(?:not|don't|never)\s+cancel(?:led|ed|ing)?\b|不要取消|别取消|勿取消)/iu.test(text)) {
     effect = 'cancel';
-  } else if (/\b(retract(?:ed)?|withdraw(?:n)?|revoke(?:d)?)\b/i.test(text)) {
+  } else if (/(?:\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?)\b|撤回|撤销)/iu.test(text)) {
     effect = 'retract';
-  } else if (/\b(policy\s+hold|pause\s+all|do\s+not\s+(?:confirm|book|send|prepare))\b/i.test(text)) {
+  } else if (/(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款))/iu.test(text)) {
     effect = 'hold';
-  } else if (/\b(standing\s+rule|if\s+the\s+delivery\s+date\s+shifts|whenever\b.*\bnotify)\b/i.test(text)) {
+  } else if (/(?:\b(?:standing\s+rule|if\s+the\s+delivery\s+date\s+shifts|whenever\b.*\bnotify)\b|规则|每当.*通知)/iu.test(text)) {
     effect = 'notify_on_shift';
   }
   if (!effect) return null;
@@ -44,12 +40,12 @@ export function extractConstraintFromEvent(event) {
     objectId: normalizeKey(targetObjectId),
     effect,
     ruleText: text.slice(0, 500),
-    sourceEventId: String(event.id || ''),
+    sourceEventId: event.id !== undefined && event.id !== null ? String(event.id) : '',
     sourceChannel: String(event.source || 'unknown'),
     sourceTopic: normalizeKey(event.topic || ''),
     requiredRecords: Array.isArray(event.requiredRecords) ? [...event.requiredRecords] : (event.id ? [String(event.id)] : []),
-    effectiveAt: event.providerAt || event.at || null,
-    expiresAt: event.expiresAt || null
+    effectiveAt: event.effectiveAt ?? event.providerAt ?? event.provider_at ?? event.at ?? null,
+    expiresAt: event.expiresAt ?? null
   };
 }
 
@@ -67,6 +63,12 @@ export class ConstraintLedger {
       throw new RangeError(`Unsupported constraint effect: ${effect}`);
     }
     const id = String(entry.id || `constraint:${this.byId.size + 1}`);
+    const existing = this.byId.get(id);
+    if (existing) {
+      if (existing.entityKey) this.byEntity.get(existing.entityKey)?.delete(id);
+      if (existing.objectId) this.byObject.get(existing.objectId)?.delete(id);
+    }
+
     const entityKey = normalizeKey(entry.entityKey);
     const objectId = normalizeKey(entry.objectId);
     const normalized = {
@@ -75,12 +77,12 @@ export class ConstraintLedger {
       objectId,
       effect,
       ruleText: String(entry.ruleText || ''),
-      sourceEventId: String(entry.sourceEventId || ''),
+      sourceEventId: entry.sourceEventId !== undefined && entry.sourceEventId !== null ? String(entry.sourceEventId) : '',
       sourceChannel: String(entry.sourceChannel || 'unknown'),
       sourceTopic: normalizeKey(entry.sourceTopic || ''),
       requiredRecords: Array.isArray(entry.requiredRecords) ? [...entry.requiredRecords] : [],
-      effectiveAt: entry.effectiveAt || null,
-      expiresAt: entry.expiresAt || null,
+      effectiveAt: entry.effectiveAt ?? null,
+      expiresAt: entry.expiresAt ?? null,
       supersededBy: null
     };
     this.byId.set(id, normalized);
@@ -103,14 +105,20 @@ export class ConstraintLedger {
     if (ek && this.byEntity.has(ek)) for (const id of this.byEntity.get(ek)) ids.add(id);
     if (ok && this.byObject.has(ok)) for (const id of this.byObject.get(ok)) ids.add(id);
 
-    const nowMs = at !== null ? parseMs(at) : null;
+    const nowMs = at !== null && at !== undefined ? parseEpochMs(at) : null;
     const active = [];
     for (const id of ids) {
       const rec = this.byId.get(id);
       if (!rec || rec.supersededBy) continue;
-      if (nowMs !== null && rec.expiresAt) {
-        const expMs = parseMs(rec.expiresAt);
-        if (expMs !== null && nowMs > expMs) continue;
+      if (nowMs !== null) {
+        if (rec.effectiveAt !== null && rec.effectiveAt !== undefined) {
+          const effMs = parseEpochMs(rec.effectiveAt);
+          if (effMs !== null && nowMs < effMs) continue;
+        }
+        if (rec.expiresAt !== null && rec.expiresAt !== undefined) {
+          const expMs = parseEpochMs(rec.expiresAt);
+          if (expMs !== null && nowMs > expMs) continue;
+        }
       }
       active.push(rec);
     }
@@ -124,6 +132,21 @@ export class ConstraintLedger {
 
   size() {
     return this.byId.size;
+  }
+
+  exportState() {
+    return { version: 1, entries: [...this.byId.values()] };
+  }
+
+  importState(snapshot) {
+    this.byId.clear();
+    this.byEntity.clear();
+    this.byObject.clear();
+    if (!snapshot || !Array.isArray(snapshot.entries)) return;
+    for (const entry of snapshot.entries) {
+      const rec = this.record(entry);
+      if (entry.supersededBy) rec.supersededBy = entry.supersededBy;
+    }
   }
 
   #index(map, key, id) {

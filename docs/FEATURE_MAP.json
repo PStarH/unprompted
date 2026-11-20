@@ -101,11 +101,8 @@
       "id": "proactive_activation_layer",
       "userLabel": "Proactive Activation Layer (Cold-Wake Gate, Cross-Thread Constraint Ledger & Pre-Action Audit)",
       "entryPoint": {
-        "ui": "Background event ingestion -> Work Inbox (silent filtering, cross-thread constraint enforcement, quiet-hours deferral)",
-        "api": [
-          "POST /api/simulation/events",
-          "GET /api/activation/metrics"
-        ]
+        "module": "src/durable/activation-pipeline.js (ActivationGate + ConstraintLedger + ActivationPipeline)",
+        "api": []
       },
       "invariants": [
         "Typo/cosmetic edits, duplicate IDs, and stale out-of-order versions drop at 0 model wakes",
