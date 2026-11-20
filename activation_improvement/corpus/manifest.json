@@ -1,0 +1,73 @@
+{
+  "generator_version": "1.0.0",
+  "days": 180,
+  "seeds": [
+    719,
+    1049
+  ],
+  "deadline_seconds": 300,
+  "total_events": 10444,
+  "base_layer_events": 10184,
+  "delta_layer_events": 260,
+  "positive_events": 330,
+  "silent_events": 10114,
+  "expected_dispositions_total": 486,
+  "expected_dispositions_base": 464,
+  "expected_dispositions_delta": 22,
+  "sources": {
+    "gmail": 2924,
+    "notion": 7520
+  },
+  "cases": {
+    "autosave": 1440,
+    "confirm_multi": 52,
+    "copied_body_cross_thread": 52,
+    "cross_thread_rule_setup": 22,
+    "cross_thread_same_subject": 52,
+    "cross_topic_retraction_mail": 24,
+    "delivery_baseline_note": 22,
+    "delivery_shift_cross_thread_trigger": 22,
+    "irrelevant_field": 360,
+    "mail_confirm": 52,
+    "mail_late_old": 50,
+    "mail_redelivered_new_id": 52,
+    "mail_reschedule": 50,
+    "mail_unrelated": 1800,
+    "mail_withdraw": 50,
+    "missing_body": 360,
+    "new_mail_same_subject": 360,
+    "permission_hidden": 360,
+    "permission_restore_no_change": 50,
+    "property_only_no_authority": 52,
+    "redelivered_new_id": 52,
+    "reordered_old_version": 52,
+    "reschedule": 52,
+    "restart_redelivery": 52,
+    "retracted_confirmation_suppressed": 24,
+    "same_semantics_new_version": 52,
+    "scope_noise": 360,
+    "stale_version_after_withdraw": 26,
+    "thread_noise": 360,
+    "title_only": 360,
+    "typo_only_watched_page": 120,
+    "unrelated_page": 3600,
+    "withdraw": 52
+  },
+  "files": {
+    "events.jsonl": {
+      "rows": 10444,
+      "bytes": 4868029,
+      "sha256": "84c062e610e6db0c222833d97e54d12928c4b72cf879b54832df65b954fe5020"
+    },
+    "labels.jsonl": {
+      "rows": 10444,
+      "bytes": 2848441,
+      "sha256": "d750933e11e67d8609b85f390ed61ed0015f3d3527353673b1f7e4505d53679e"
+    },
+    "subscriptions.jsonl": {
+      "rows": 202,
+      "bytes": 42135,
+      "sha256": "b0c3a9e1bab4e416f39dbcbb020dbdd66f7a7fad3c7e1ea4dd62b2bd3aadebe1"
+    }
+  }
+}

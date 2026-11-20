@@ -1,0 +1,97 @@
+{
+  "pricing_version": "2026-11-19-frozen-v1",
+  "determinism_verified": true,
+  "arms": [
+    {
+      "arm_id": "B1_rolling_summary",
+      "cost_per_on_time_usd": 0.011414,
+      "total_cost_usd": 5.295932,
+      "on_time_correct": 464,
+      "missed": 22,
+      "false_triggers": 56,
+      "duplicates": 0,
+      "tokens_per_1k": 4742093.74,
+      "cache_hit_rate": 0.7327,
+      "p95_latency_ms": 3327,
+      "sha256": "13712a6afa5129be20bd60798d856e79a4e56e084f30c226d2d271b3bdedc16d"
+    },
+    {
+      "arm_id": "B2_external_retrieval",
+      "cost_per_on_time_usd": 0.008428,
+      "total_cost_usd": 4.095818,
+      "on_time_correct": 486,
+      "missed": 0,
+      "false_triggers": 24,
+      "duplicates": 0,
+      "tokens_per_1k": 4519574.49,
+      "cache_hit_rate": 0.855,
+      "p95_latency_ms": 1607,
+      "sha256": "67670392aa5a0edf50a3ec64fba5bfa0ef51530e6428b7e1095e033eccf9f89c"
+    },
+    {
+      "arm_id": "B3_topic_agents",
+      "cost_per_on_time_usd": 0.015533,
+      "total_cost_usd": 7.207195,
+      "on_time_correct": 464,
+      "missed": 22,
+      "false_triggers": 24,
+      "duplicates": 0,
+      "tokens_per_1k": 4767580.24,
+      "cache_hit_rate": 0.5503,
+      "p95_latency_ms": 1272,
+      "sha256": "715967d154d141dd8a6c5ba6c065036a0d0e9ce80d631c6393ec3b840632fe40"
+    },
+    {
+      "arm_id": "I1_deterministic_gate_scope",
+      "cost_per_on_time_usd": 0.003016,
+      "total_cost_usd": 1.399297,
+      "on_time_correct": 464,
+      "missed": 22,
+      "false_triggers": 24,
+      "duplicates": 0,
+      "tokens_per_1k": 737125.53,
+      "cache_hit_rate": 0.4039,
+      "p95_latency_ms": 1028,
+      "sha256": "8686467557f42204d2fd5df725fc80c4d4859e839114bb65c825e433e7162aad"
+    },
+    {
+      "arm_id": "I2_compiled_intent_ledger",
+      "cost_per_on_time_usd": 0.002697,
+      "total_cost_usd": 1.310633,
+      "on_time_correct": 486,
+      "missed": 0,
+      "false_triggers": 0,
+      "duplicates": 0,
+      "tokens_per_1k": 571405.02,
+      "cache_hit_rate": 0.2507,
+      "p95_latency_ms": 1145,
+      "sha256": "57d97da7e2433bd964f8328c1d287678a362a96474dc3b655054b53a98edc2f8"
+    },
+    {
+      "arm_id": "I3_evidence_audit_reread",
+      "cost_per_on_time_usd": 0.001044,
+      "total_cost_usd": 0.507566,
+      "on_time_correct": 486,
+      "missed": 0,
+      "false_triggers": 0,
+      "duplicates": 0,
+      "tokens_per_1k": 226902.43,
+      "cache_hit_rate": 0.0098,
+      "p95_latency_ms": 174,
+      "sha256": "5877faf6e809bef38e4bc6b2c4226c2c63a270eaddfc03757a450140c737a910"
+    },
+    {
+      "arm_id": "I4_cache_pinned_microbatch",
+      "cost_per_on_time_usd": 0.001042,
+      "total_cost_usd": 0.506558,
+      "on_time_correct": 486,
+      "missed": 0,
+      "false_triggers": 0,
+      "duplicates": 0,
+      "tokens_per_1k": 226902.43,
+      "cache_hit_rate": 0.0122,
+      "p95_latency_ms": 174,
+      "sha256": "82d896d60204c910fe43515dc4e8530879985ba57c027d1b2ce60b2a14fff97f"
+    }
+  ]
+}
