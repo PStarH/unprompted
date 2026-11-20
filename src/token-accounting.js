@@ -237,7 +237,8 @@ function optionalCached(usage, detailsField) {
     if (details !== null) {
       if (!plainObject(details)) return null;
       if (Object.hasOwn(details, 'cached_tokens') && details.cached_tokens !== undefined) {
-        return tokenCount(details.cached_tokens);
+        const nested = tokenCount(details.cached_tokens);
+        if (nested === null || nested > 0) return nested;
       }
     }
   }
