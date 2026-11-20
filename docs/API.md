@@ -93,6 +93,7 @@ permissions.
 | POST | `/api/standing-intents/:id` | Complete updated goal plus `expectedVersion`; invalidates prepared work for that goal |
 | POST | `/api/standing-intents/:id/pause`, `/resume`, `/disable` | `expectedVersion`; preserves independent user pauses and already dispatched actions |
 | POST | `/api/activation/flags` | Known boolean feature switches; queued and in-flight forward work rechecks the relevant generation |
+| GET | `/api/activation/metrics` | Activation pipeline metrics snapshot from durable runtime, or `{available:false}` when no persistent workspace is open |
 | POST | `/api/activation/rsi/evaluate` | `parameter`, `value`, `datasetVersion`, labeled `cases`; returns a local policy comparison, with no external actions |
 | POST | `/api/activation/rsi/propose` | `parameter`, `value`, nonempty `evidence`, exact improving comparison `replayId`; only global scope is supported |
 | POST | `/api/activation/rsi/:id/apply`, `/rollback` | `expectedVersion`; rejects stale configurations and rollbacks that would overwrite later settings |
@@ -120,6 +121,7 @@ permissions.
 | POST | `/api/executions/:id/reconcile` | Read the provider to resolve a prior intent; an inconclusive result never enables a write |
 | POST | `/api/privacy/preview` | `kind`, `id`; return dependency counts before deletion |
 | POST | `/api/privacy/forget` | `kind`, `id`; cancel dependent work and remove derived local data, return `{deletion,state}` |
+| POST | `/api/privacy/revoke` | `connectorId`, optional `purgeLocal` boolean; disables live connector auth, revokes stored permission, and optionally purges derived local data |
 | POST | `/api/privacy/requests/:id/retry` | Recheck remaining backup/WAL/external retention without reintroducing deleted content |
 | GET | `/api/privacy/requests/:id` | Actual deletion state and remaining retention/reconciliation |
 

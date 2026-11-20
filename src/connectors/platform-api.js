@@ -1,4 +1,4 @@
-import { ConnectorError } from './connector.js';
+import { ConnectorError } from './errors.js';
 
 export const PLATFORM_APIS = Object.freeze({
   github: { origin: 'https://api.github.com', prefix: '/', authorization: 'GitHub App installation permissions and user access' },

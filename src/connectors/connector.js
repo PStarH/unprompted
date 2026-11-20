@@ -1,5 +1,7 @@
 import { PLATFORM_APIS, API_METHODS, performPlatformRequest } from './platform-api.js';
 import { normalizeEvent, validateEventPayload } from './events.js';
+import { ConnectorError } from './errors.js';
+export { ConnectorError };
 
 /** Native provider identifiers and filesystem metadata stay in private cursors. */
 export function publicSourceCursors(cursors = {}) {
@@ -25,17 +27,6 @@ export function publicSourceCursors(cursors = {}) {
  * list to mask an error, because that would look like "nothing happened" and
  * would quietly downgrade live data to a simulated success.
  */
-
-export class ConnectorError extends Error {
-  constructor(message, { connectorId = null, status = null, retryable = false, timeout = false } = {}) {
-    super(message);
-    this.name = 'ConnectorError';
-    this.connectorId = connectorId;
-    this.status = status;
-    this.retryable = retryable;
-    this.timeout = timeout;
-  }
-}
 
 export class Connector {
   constructor({ id, kind, fetchImpl = globalThis.fetch }) {

@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "description": "User-perspective Feature Map for runtime verification (Poteto Pyramid Layer 3): maps what each feature is, how a user/agent reaches it, and what command proves it works.",
+  "features": [
+    {
+      "id": "work_inbox_and_task_lifecycle",
+      "userLabel": "Work Inbox & Task Approval Lifecycle",
+      "entryPoint": {
+        "ui": "/ (Work Inbox list -> Task Detail drawer -> Approve / Decline)",
+        "api": ["GET /api/state", "POST /api/simulation/events", "POST /api/tasks/:id/approve"]
+      },
+      "invariants": [
+        "No external action executes before explicit user approval",
+        "5x concurrent approve requests produce exactly 1 outbox message and 4x HTTP 400"
+      ],
+      "proofCommands": [
+        "node activation_improvement/e2e_user_test.mjs",
+        "node activation_improvement/senior_audit/run-6role-audit.mjs"
+      ]
+    },
+    {
+      "id": "autonomy_time_and_money_caps",
+      "userLabel": "Autonomy / YOLO Time & Spend Caps",
+      "entryPoint": {
+        "ui": "/ -> Autonomy panel (Time window + Spend cap)",
+        "api": ["POST /api/autonomy"]
+      },
+      "invariants": [
+        "Monetary cap without confirmed:true is rejected fail-closed with HTTP 400",
+        "Malformed JSON returns 400 without degrading GET /api/health"
+      ],
+      "proofCommands": [
+        "node activation_improvement/senior_audit/run-6role-audit.mjs"
+      ]
+    },
+    {
+      "id": "memory_and_constraint_packing",
+      "userLabel": "Memory Calibration & Constraint-First Context Packing",
+      "entryPoint": {
+        "ui": "/ -> Memory / Calibration panel",
+        "api": ["POST /api/calibrations", "GET /api/state"]
+      },
+      "invariants": [
+        "Global policy/preference memories pack ahead of routine task facts",
+        "Conflicting experiences are excluded even if present in arbitration.decisions",
+        "Prototype pollution payloads do not mutate Object.prototype"
+      ],
+      "proofCommands": [
+        "node activation_improvement/senior_audit/run-6role-audit.mjs"
+      ]
+    },
+    {
+      "id": "activation_metrics_and_budget",
+      "userLabel": "Activation Metrics, Usage Accounting & Cache Hit Normalization",
+      "entryPoint": {
+        "ui": "/ -> Activation / Model Usage panel",
+        "api": ["GET /api/activation/metrics", "GET /api/model-usage"]
+      },
+      "invariants": [
+        "Proxy zero-stub cached_tokens:0 falls back to top-level prompt_cache_hit_tokens",
+        "Negative, float, string, or custom-prototype usage payloads fail closed (null)"
+      ],
+      "proofCommands": [
+        "node activation_improvement/senior_audit/run-6role-audit.mjs",
+        "node --test activation_improvement/src/activation-improvement.test.mjs"
+      ]
+    },
+    {
+      "id": "connector_health_and_privacy_revoke",
+      "userLabel": "Connector Health Redaction & Privacy Revocation",
+      "entryPoint": {
+        "ui": "/ -> Connections & Privacy panels",
+        "api": ["GET /api/runtime", "POST /api/privacy/revoke", "POST /api/privacy/forget"]
+      },
+      "invariants": [
+        "Bearer tokens, API keys, emails, and query secrets are redacted by publicFailureText()",
+        "Static file server blocks all path traversal payloads"
+      ],
+      "proofCommands": [
+        "node activation_improvement/senior_audit/run-6role-audit.mjs",
+        "npm run check:public"
+      ]
+    }
+  ]
+}

@@ -32,10 +32,8 @@
   },
   "role_3_archaeologist": {
     "src_modules": 146,
-    "cycles_count": 1,
-    "cycles": [
-      "src/connectors/connector.js -> src/connectors/platform-api.js -> src/connectors/connector.js"
-    ],
+    "cycles_count": 0,
+    "cycles": [],
     "orphan_src_modules": [
       "src/native-source-script.jxa.js"
     ],
@@ -70,7 +68,7 @@
       },
       {
         "file": "src/connectors/connector.js",
-        "importedBy": 43
+        "importedBy": 42
       },
       {
         "file": "src/durable/jobs.js",
@@ -169,8 +167,8 @@
     ],
     "total_sync_io_calls_in_runtime": 88,
     "benchmarks": {
-      "planningContextManifest_200x100m_ms": 29.42,
-      "correlate_2000_docs_ms": 88.88
+      "planningContextManifest_200x100m_ms": 29.26,
+      "correlate_2000_docs_ms": 85.26
     }
   },
   "role_5_red_team_http": {
@@ -224,10 +222,7 @@
   },
   "role_6_doc_drift": {
     "exact_static_api_routes_in_server": 53,
-    "undocumented_in_API_md_count": 2,
-    "undocumented_sample": [
-      "/api/activation/metrics",
-      "/api/privacy/revoke"
-    ]
+    "undocumented_in_API_md_count": 0,
+    "undocumented_sample": []
   }
 }
