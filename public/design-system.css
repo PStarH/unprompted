@@ -395,3 +395,54 @@ html[data-style="compact"] #taskContent[data-mode="field"] .ws-field .ws-task-se
 @media (max-width: 380px) {
   :root, :root[data-style] { --page-gap: 16px; --ds-panel-padding: 16px; }
 }
+
+/* ---------- 16. Work UI attention & ergonomics polish ---------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.topbar .connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.field-total strong,
+.stream-count,
+.page-focus-position,
+#metricsContent {
+  font-variant-numeric: tabular-nums;
+}
+.task-search-wrap:focus-within {
+  border-color: var(--green) !important;
+  box-shadow: var(--ring) !important;
+}
+.ws-task-group[data-group="attention"] .ws-task-row,
+.ws-task-row[data-state="attention"] {
+  border-left: 3px solid var(--green) !important;
+}
+.ws-task-select {
+  transition: background-color var(--ds-dur), border-color var(--ds-dur);
+}
+.v12-row {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ds-radius);
+  background: var(--surface);
+}
+.v12-row + .v12-row {
+  margin-top: 10px;
+}
+.v12-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
