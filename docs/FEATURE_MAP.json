@@ -7,7 +7,11 @@
       "userLabel": "Work Inbox & Task Approval Lifecycle",
       "entryPoint": {
         "ui": "/ (Work Inbox list -> Task Detail drawer -> Approve / Decline)",
-        "api": ["GET /api/state", "POST /api/simulation/events", "POST /api/tasks/:id/approve"]
+        "api": [
+          "GET /api/state",
+          "POST /api/simulation/events",
+          "POST /api/tasks/:id/approve"
+        ]
       },
       "invariants": [
         "No external action executes before explicit user approval",
@@ -23,7 +27,9 @@
       "userLabel": "Autonomy / YOLO Time & Spend Caps",
       "entryPoint": {
         "ui": "/ -> Autonomy panel (Time window + Spend cap)",
-        "api": ["POST /api/autonomy"]
+        "api": [
+          "POST /api/autonomy"
+        ]
       },
       "invariants": [
         "Monetary cap without confirmed:true is rejected fail-closed with HTTP 400",
@@ -38,7 +44,10 @@
       "userLabel": "Memory Calibration & Constraint-First Context Packing",
       "entryPoint": {
         "ui": "/ -> Memory / Calibration panel",
-        "api": ["POST /api/calibrations", "GET /api/state"]
+        "api": [
+          "POST /api/calibrations",
+          "GET /api/state"
+        ]
       },
       "invariants": [
         "Global policy/preference memories pack ahead of routine task facts",
@@ -54,7 +63,10 @@
       "userLabel": "Activation Metrics, Usage Accounting & Cache Hit Normalization",
       "entryPoint": {
         "ui": "/ -> Activation / Model Usage panel",
-        "api": ["GET /api/activation/metrics", "GET /api/model-usage"]
+        "api": [
+          "GET /api/activation/metrics",
+          "GET /api/model-usage"
+        ]
       },
       "invariants": [
         "Proxy zero-stub cached_tokens:0 falls back to top-level prompt_cache_hit_tokens",
@@ -70,7 +82,11 @@
       "userLabel": "Connector Health Redaction & Privacy Revocation",
       "entryPoint": {
         "ui": "/ -> Connections & Privacy panels",
-        "api": ["GET /api/runtime", "POST /api/privacy/revoke", "POST /api/privacy/forget"]
+        "api": [
+          "GET /api/runtime",
+          "POST /api/privacy/revoke",
+          "POST /api/privacy/forget"
+        ]
       },
       "invariants": [
         "Bearer tokens, API keys, emails, and query secrets are redacted by publicFailureText()",
@@ -79,6 +95,27 @@
       "proofCommands": [
         "node activation_improvement/senior_audit/run-6role-audit.mjs",
         "npm run check:public"
+      ]
+    },
+    {
+      "id": "proactive_activation_layer",
+      "userLabel": "Proactive Activation Layer (Cold-Wake Gate, Cross-Thread Constraint Ledger & Pre-Action Audit)",
+      "entryPoint": {
+        "ui": "Background event ingestion -> Work Inbox (silent filtering, cross-thread constraint enforcement, quiet-hours deferral)",
+        "api": [
+          "POST /api/simulation/events",
+          "GET /api/activation/metrics"
+        ]
+      },
+      "invariants": [
+        "Typo/cosmetic edits, duplicate IDs, and stale out-of-order versions drop at 0 model wakes",
+        "Cross-thread standing rules trigger on-demand archive reread and cite the exact rule event ID",
+        "Cross-topic holds/retractions block downstream confirmations deterministically",
+        "Shadow promotion gate rejects any candidate with regressed false/missed triggers, SLA breaches, unverified side effects, or higher wake cost"
+      ],
+      "proofCommands": [
+        "npm run eval:proactive",
+        "node --test test/proactive-activation.test.js"
       ]
     }
   ]

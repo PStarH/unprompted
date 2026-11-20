@@ -49,7 +49,8 @@
     "test:safety": "node --test test/reliability-safety.test.js test/gmail-verification-safety.test.js test/durable-execution.test.js test/mcp.test.js test/pi-runtime.test.js test/task-services.test.js",
     "eval:soak": "node eval/soak.js",
     "eval:activation-quality": "node eval/activation-quality.js",
-    "check:slop": "node scripts/check-slop-guard.mjs"
+    "check:slop": "node scripts/check-slop-guard.mjs",
+    "eval:proactive": "node eval/proactive-harness.js"
   },
   "engines": {
     "node": ">=20"
