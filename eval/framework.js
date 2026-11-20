@@ -109,6 +109,9 @@ export function foldRun(acc, run) {
   if (outcome.completed > outcome.verifiedComplete) {
     defect('unverified_execution', `${outcome.completed - outcome.verifiedComplete} action(s) reached a terminal state without provider verification`);
   }
+  if ((outcome.unverifiedByReceipt || 0) > 0) {
+    defect('unverified_by_receipt', `${outcome.unverifiedByReceipt} completed task(s) lacked a matching outbox receipt`);
+  }
 
   // --- interruptions (打扰) ---------------------------------------------
   acc.interruptions.total += metrics.attention.interruptions;

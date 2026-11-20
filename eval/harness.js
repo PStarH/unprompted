@@ -43,15 +43,16 @@ export function recordEvent({ eventId, id, label, subjectEntity, completedAt, at
  * and observe exactly which of them the system accepts.
  */
 export function scriptedReasoner({ probes = null, interpretation = null, fail = null, available = true } = {}) {
+  let calls = 0;
   return {
     id: 'scripted',
     available: () => available,
     status: () => ({
       id: 'scripted', configured: true, available,
-      lastError: fail ? fail.message : null, calls: available && !fail ? 1 : 0
+      lastError: fail ? fail.message : null, calls
     }),
-    async proposeProbes() { if (fail) throw fail; return probes; },
-    async interpretRequest() { if (fail) throw fail; return interpretation; }
+    async proposeProbes() { calls += 1; if (fail) throw fail; return probes; },
+    async interpretRequest() { calls += 1; if (fail) throw fail; return interpretation; }
   };
 }
 
@@ -129,6 +130,7 @@ export function observe(store, requestText = '') {
  */
 export async function runFixture(fixture) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-eval-'));
+  try {
   const store = new JsonStore(path.join(dir, 'state.json'));
   const engine = new WorkEngine(store, {
     provider: new SimulatedMailProvider(store),
@@ -209,8 +211,10 @@ export async function runFixture(fixture) {
     openNotifications: (store.state.notifications || []).filter(item => !item.resolvedAt).length,
     traceEntries: (store.state.trace || []).length
   };
-  fs.rmSync(dir, { recursive: true, force: true });
   return { observations, final, requestText, metrics, metricsBeforeApproval, resources, outcome };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
