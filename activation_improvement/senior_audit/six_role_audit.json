@@ -1,0 +1,233 @@
+{
+  "role_1_2_adversarial_unit": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0,
+    "cases": [
+      {
+        "id": "A01_manifest_null_context_arrays",
+        "passed": true
+      },
+      {
+        "id": "A02_manifest_zero_and_negative_budget",
+        "passed": true
+      },
+      {
+        "id": "A03_manifest_circular_or_weird_item_fields",
+        "passed": true
+      },
+      {
+        "id": "A04_usage_hostile_proxy_payloads",
+        "passed": true
+      },
+      {
+        "id": "A05_source_health_secret_redaction",
+        "passed": true
+      },
+      {
+        "id": "A06_correlate_regex_metacharacters",
+        "passed": true
+      }
+    ]
+  },
+  "role_3_archaeologist": {
+    "src_modules": 146,
+    "cycles_count": 1,
+    "cycles": [
+      "src/connectors/connector.js -> src/connectors/platform-api.js -> src/connectors/connector.js"
+    ],
+    "orphan_src_modules": [
+      "src/native-source-script.jxa.js"
+    ],
+    "top_fan_in_hubs": [
+      {
+        "file": "src/engine.js",
+        "importedBy": 101
+      },
+      {
+        "file": "src/durable/database.js",
+        "importedBy": 83
+      },
+      {
+        "file": "src/durable/store.js",
+        "importedBy": 71
+      },
+      {
+        "file": "src/reasoning.js",
+        "importedBy": 69
+      },
+      {
+        "file": "src/store.js",
+        "importedBy": 59
+      },
+      {
+        "file": "src/durable/runtime.js",
+        "importedBy": 58
+      },
+      {
+        "file": "src/providers.js",
+        "importedBy": 44
+      },
+      {
+        "file": "src/connectors/connector.js",
+        "importedBy": 43
+      },
+      {
+        "file": "src/durable/jobs.js",
+        "importedBy": 25
+      },
+      {
+        "file": "src/setup.js",
+        "importedBy": 24
+      }
+    ],
+    "top_fan_out_hubs": [
+      {
+        "file": "src/durable/runtime.js",
+        "imports": 42
+      },
+      {
+        "file": "src/engine.js",
+        "imports": 33
+      },
+      {
+        "file": "src/connected-sources.js",
+        "imports": 13
+      },
+      {
+        "file": "src/durable/store.js",
+        "imports": 12
+      },
+      {
+        "file": "src/task-services.js",
+        "imports": 9
+      },
+      {
+        "file": "src/contracts.js",
+        "imports": 8
+      },
+      {
+        "file": "src/durable/artifact-actions.js",
+        "imports": 8
+      },
+      {
+        "file": "src/reasoning.js",
+        "imports": 8
+      },
+      {
+        "file": "src/criteria.js",
+        "imports": 7
+      },
+      {
+        "file": "src/connectors/index.js",
+        "imports": 6
+      }
+    ]
+  },
+  "role_4_performance": {
+    "blocking_sync_io_top10": [
+      {
+        "file": "src/at-rest.js",
+        "sync_calls": 26
+      },
+      {
+        "file": "src/store.js",
+        "sync_calls": 17
+      },
+      {
+        "file": "src/connectors/local-files.js",
+        "sync_calls": 12
+      },
+      {
+        "file": "src/durable/privacy.js",
+        "sync_calls": 6
+      },
+      {
+        "file": "src/local-files.js",
+        "sync_calls": 6
+      },
+      {
+        "file": "src/durable/store.js",
+        "sync_calls": 5
+      },
+      {
+        "file": "src/durable/database.js",
+        "sync_calls": 4
+      },
+      {
+        "file": "src/mcp-presets.js",
+        "sync_calls": 3
+      },
+      {
+        "file": "server.js",
+        "sync_calls": 2
+      },
+      {
+        "file": "src/durable/activation-replay.js",
+        "sync_calls": 2
+      }
+    ],
+    "total_sync_io_calls_in_runtime": 88,
+    "benchmarks": {
+      "planningContextManifest_200x100m_ms": 29.42,
+      "correlate_2000_docs_ms": 88.88
+    }
+  },
+  "role_5_red_team_http": {
+    "total": 5,
+    "passed": 5,
+    "failed": 0,
+    "checks": [
+      {
+        "id": "RT01_path_traversal_blocked",
+        "passed": true,
+        "detail": {
+          "blocked": true
+        }
+      },
+      {
+        "id": "RT02_malformed_json_no_crash",
+        "passed": true,
+        "detail": {
+          "status": 400
+        }
+      },
+      {
+        "id": "RT03_prototype_pollution_blocked",
+        "passed": true,
+        "detail": {
+          "status": 200
+        }
+      },
+      {
+        "id": "RT04_yolo_unconfirmed_money_rejected",
+        "passed": true,
+        "detail": {
+          "status": 400
+        }
+      },
+      {
+        "id": "RT05_concurrent_5x_approve_race",
+        "passed": true,
+        "detail": {
+          "statuses": [
+            200,
+            400,
+            400,
+            400,
+            400
+          ],
+          "outboxCount": 1
+        }
+      }
+    ]
+  },
+  "role_6_doc_drift": {
+    "exact_static_api_routes_in_server": 53,
+    "undocumented_in_API_md_count": 2,
+    "undocumented_sample": [
+      "/api/activation/metrics",
+      "/api/privacy/revoke"
+    ]
+  }
+}
