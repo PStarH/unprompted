@@ -455,7 +455,8 @@ export class ForgetService {
         // Opportunity suggestions are rebuildable derived context. Clearing
         // them avoids retaining unlinked prose copied from a deleted task.
         state.opportunities = {};
-        state.outbox = (state.outbox || []).filter(row => !this.db.prepare('SELECT 1 FROM tool_executions WHERE idempotency_key=? AND privacy_redacted=1').get(row.idempotencyKey));
+        const redactedKeys = new Set(this.db.prepare('SELECT idempotency_key FROM tool_executions WHERE privacy_redacted=1').all().map(row => row.idempotency_key));
+        state.outbox = (state.outbox || []).filter(row => !redactedKeys.has(row.idempotencyKey));
         for (const memoryId of memoryIds) delete state.taskMemories?.[memoryId];
         for (const [directionId, direction] of Object.entries(state.taskDirections || {})) if (directions.has(directionId) || taskIds.has(direction.taskId)) delete state.taskDirections[directionId];
         for (const map of ['documentPatches', 'taskFeedback', 'taskWaits', 'sharedDependencies', 'ownedFollowUps']) for (const [recordId, record] of Object.entries(state[map] || {})) if (taskIds.has(record.taskId) || record.taskIds?.some(taskId => taskIds.has(taskId))) delete state[map][recordId];
@@ -467,7 +468,8 @@ export class ForgetService {
         }
         this.db.prepare('UPDATE workspace_state SET state_json=?,version=version+1 WHERE id=1 AND version=?').run(json(state), snapshot.version);
       }
-      for (const row of this.db.prepare('SELECT * FROM notification_deliveries').all()) if (taskIds.has(parse(row.notification_json)?.taskId) || parse(row.notification_json)?.opportunityId || removedClarifications.has(parse(row.notification_json)?.clarificationId)) this.db.prepare('DELETE FROM notification_deliveries WHERE id=?').run(row.id);
+      const deleteDelivery = this.db.prepare('DELETE FROM notification_deliveries WHERE id=?');
+      for (const row of this.db.prepare('SELECT id,notification_json FROM notification_deliveries').all()) { const note = parse(row.notification_json); if (taskIds.has(note?.taskId) || note?.opportunityId || removedClarifications.has(note?.clarificationId)) deleteDelivery.run(row.id); }
       this.db.prepare('DELETE FROM replay_results').run();
       for (const file of this.db.prepare('SELECT * FROM retained_files WHERE delete_on_forget=1').all()) if (file.purpose === 'legacy_migration_backup' || affected.has(keyFor(file.source_kind, file.source_id))) fileIds.push(file.id);
       for (const execution of pendingExecutions) this.jobs.enqueue({ queue: 'reconcile', type: 'privacy_reconcile', key: `privacy:${requestId}:${execution.id}`, payload: { requestId, executionId: execution.id } });
@@ -521,7 +523,8 @@ export class ForgetService {
       }
     }
     status.remainingFiles = remaining;
-    status.pendingExternal = status.pendingExternal.filter(execution => ['intent', 'dispatched', 'accepted', 'unknown'].includes(this.db.prepare('SELECT status FROM tool_executions WHERE id=?').get(execution.id)?.status));
+    const executionStatus = this.db.prepare('SELECT status FROM tool_executions WHERE id=?');
+    status.pendingExternal = status.pendingExternal.filter(execution => ['intent', 'dispatched', 'accepted', 'unknown'].includes(executionStatus.get(execution.id)?.status));
     const checkpoint = this.database.checkpoint(); status.wal = checkpoint?.busy ? 'waiting_for_readers' : 'truncated';
     const state = status.remainingFiles.length || status.pendingExternal.length || checkpoint?.busy ? 'pending' : 'completed';
     await this.database.write(() => this.db.prepare('UPDATE privacy_requests SET state=?,status_json=?,updated_at=? WHERE id=?').run(state, json(status), iso(this.database.now()), requestId));
