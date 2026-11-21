@@ -9,6 +9,8 @@ import {
   senderMayReleaseHold,
   consumeSseChunk,
   summarizeChatPayload,
+  isReasoningBudgetExhausted,
+  nextReasoningBudget,
   createLlmAdapter,
   createScopedLedgerOverlay,
   LlmAuthError
@@ -143,6 +145,95 @@ test('adapter retries 502 then succeeds, and falls back when json_object is reje
       return captured;
     })()).messages[1].content));
     assert.equal(prompt.senderRole, null);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('SSE summarizer keeps visible content and ignores reasoning_content', () => {
+  const mixed = summarizeChatPayload({
+    choices: [{ delta: { reasoning_content: 'let me think { "action": "trigger" }', content: '{"action":"silent"}' }, finish_reason: 'stop' }]
+  });
+  assert.equal(mixed.text, '{"action":"silent"}');
+  assert.equal(mixed.reasoningText, 'let me think { "action": "trigger" }');
+  const onlyReasoning = summarizeChatPayload({
+    choices: [{ delta: { reasoning_content: 'thinking only' }, finish_reason: 'length' }]
+  });
+  assert.equal(onlyReasoning.text, '');
+  assert.equal(onlyReasoning.finishReason, 'length');
+  assert.equal(isReasoningBudgetExhausted(onlyReasoning), true);
+  assert.equal(isReasoningBudgetExhausted({ error: 'WorkBuddy AI: an empty reply (the model answered nothing; try again) — cut at its length, the whole output spent on reasoning', text: '', finishReason: null }), true);
+  assert.equal(isReasoningBudgetExhausted({ error: 'WorkBuddy AI: ECONNRESET: socket closed', text: '', finishReason: null }), false);
+  assert.equal(nextReasoningBudget(2048), 8192);
+  assert.equal(nextReasoningBudget(8192), 16384);
+  assert.equal(nextReasoningBudget(9000, 16384), 16384);
+});
+
+test('adapter retries reasoning-budget exhaustion with a higher max_tokens once, not as a same-budget 5xx loop', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.max_tokens);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    if (body.max_tokens === 2048) {
+      return new Response(JSON.stringify({
+        error: { message: 'WorkBuddy AI: an empty reply (the model answered nothing; try again) — cut at its length, the whole output spent on reasoning', type: 'api_error' }
+      }), { status: 502, headers: { 'content-type': 'application/json' } });
+    }
+    return Response.json({
+      choices: [{ message: { content: '{"action":"silent","urgent":false,"reason":"ok"}' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 5, completion_tokens: 4 }
+    });
+  };
+  try {
+    const adapter = createLlmAdapter({ provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425', timeoutMs: 2000, maxRetries: 3, stream: false });
+    const decision = await adapter.route({ event: { text: 'hold Acme', senderRole: 'owner' }, signals: [], constraints: [] });
+    assert.equal(decision.action, 'silent');
+    // json_object probe may add a 2048 call; the budget retry must raise max_tokens once and must not repeat 2048 three times.
+    assert.ok(calls.includes(2048));
+    assert.ok(calls.includes(8192));
+    assert.equal(calls.filter((n) => n === 2048).length <= 2, true);
+    assert.equal(calls.filter((n) => n === 8192).length, 1);
+    assert.equal(adapter.usage.budgetRetries, 1);
+    assert.equal(adapter.usage.retries, 1);
+    assert.equal(adapter.usage.errors, 0);
+    assert.equal(adapter.usage.outputTokens, 4);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('adapter treats finish_reason=length with empty visible text as a budget retry', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    calls.push(body.max_tokens);
+    if (body.max_tokens === 2048) {
+      return Response.json({
+        choices: [{ message: { content: '', reasoning_content: 'thinking...' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 8, completion_tokens: 2048, completion_tokens_details: { reasoning_tokens: 2048 } }
+      });
+    }
+    return Response.json({
+      choices: [{ message: { content: '{"action":"record_hold","urgent":false}' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 8, completion_tokens: 20 }
+    });
+  };
+  try {
+    const adapter = createLlmAdapter({ provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425', timeoutMs: 2000, maxRetries: 1, stream: false });
+    const decision = await adapter.route({ event: { text: 'pause Acme', senderRole: 'owner' }, signals: [], constraints: [] });
+    assert.equal(decision.action, 'record_hold');
+    assert.deepEqual(calls, [2048, 8192]);
+    assert.equal(adapter.usage.retries, 1);
+    assert.equal(adapter.usage.reasoningTokens, 2048);
+    assert.equal(adapter.usage.outputTokens, 2068);
   } finally {
     globalThis.fetch = original;
   }

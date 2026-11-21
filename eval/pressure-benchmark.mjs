@@ -72,6 +72,8 @@ export {
   senderMayReleaseHold,
   consumeSseChunk,
   summarizeChatPayload,
+  isReasoningBudgetExhausted,
+  nextReasoningBudget,
   createLlmTransport
 } from './rsi-llm-runtime.mjs';
 

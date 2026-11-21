@@ -63,11 +63,11 @@ export function senderMayReleaseHold(senderRole) {
   return String(senderRole || '').trim().toLowerCase() === 'owner';
 }
 
-function textFromDelta(delta) {
+function collectDeltaField(delta, keys) {
   if (delta == null) return '';
-  if (typeof delta === 'string') return delta;
+  if (typeof delta === 'string') return keys.includes('content') ? delta : '';
   const parts = [];
-  for (const key of ['content', 'text', 'output_text', 'reasoning_content']) {
+  for (const key of keys) {
     const value = delta[key];
     if (typeof value === 'string') parts.push(value);
     else if (Array.isArray(value)) {
@@ -78,6 +78,28 @@ function textFromDelta(delta) {
     }
   }
   return parts.join('');
+}
+
+function textFromDelta(delta) {
+  // Visible completion only. reasoning_content is not the Layer-1 JSON decision.
+  return collectDeltaField(delta, ['content', 'text', 'output_text']);
+}
+
+function reasoningFromDelta(delta) {
+  return collectDeltaField(delta, ['reasoning_content', 'reasoning', 'thinking']);
+}
+
+export function isReasoningBudgetExhausted({ error, finishReason, text } = {}) {
+  const visible = String(text || '').trim();
+  const msg = String(error || '');
+  if (/spent on reasoning|cut at its length/i.test(msg)) return true;
+  return String(finishReason || '') === 'length' && !visible;
+}
+
+export function nextReasoningBudget(current, cap = 16_384) {
+  const n = Number(current) || 0;
+  const limit = Math.max(n, Number(cap) || 16_384);
+  return Math.min(limit, Math.max(n * 2, 8192));
 }
 
 export function consumeSseChunk(buffer, onEvent) {
@@ -99,15 +121,17 @@ export function consumeSseChunk(buffer, onEvent) {
 }
 
 export function summarizeChatPayload(payload) {
-  if (!payload || typeof payload !== 'object') return { text: '', usage: null, finishReason: null, error: null };
-  if (payload.error) {
-    const message = payload.error.message || payload.error.type || 'upstream_error';
-    return { text: '', usage: payload.usage || null, finishReason: null, error: String(message) };
-  }
+  if (!payload || typeof payload !== 'object') return { text: '', reasoningText: '', usage: null, finishReason: null, error: null };
   const choice = payload.choices?.[0];
   const anthropicText = typeof payload.content?.[0]?.text === 'string' ? payload.content[0].text : '';
   const text = textFromDelta(choice?.delta) || textFromDelta(choice?.message) || anthropicText;
-  return { text, usage: payload.usage || null, finishReason: choice?.finish_reason || payload.stop_reason || null, error: null };
+  const reasoningText = reasoningFromDelta(choice?.delta) || reasoningFromDelta(choice?.message) || '';
+  const finishReason = choice?.finish_reason || payload.stop_reason || null;
+  if (payload.error) {
+    const message = payload.error.message || payload.error.type || 'upstream_error';
+    return { text, reasoningText, usage: payload.usage || null, finishReason, error: String(message) };
+  }
+  return { text, reasoningText, usage: payload.usage || null, finishReason, error: null };
 }
 
 export async function readSseResponse(res) {
@@ -120,6 +144,7 @@ export async function readSseResponse(res) {
   const dec = new TextDecoder();
   let buffer = '';
   let text = '';
+  let reasoningText = '';
   let usage = null;
   let finishReason = null;
   let error = null;
@@ -127,6 +152,7 @@ export async function readSseResponse(res) {
     if (!event.payload) return;
     const part = summarizeChatPayload(event.payload);
     if (part.text) text += part.text;
+    if (part.reasoningText) reasoningText += part.reasoningText;
     if (part.usage) usage = part.usage;
     if (part.finishReason) finishReason = part.finishReason;
     if (part.error) error = part.error;
@@ -138,7 +164,7 @@ export async function readSseResponse(res) {
     buffer = consumeSseChunk(buffer, take);
   }
   if (buffer.trim()) consumeSseChunk(buffer + '\n', take);
-  return { text, usage, finishReason, error };
+  return { text, reasoningText, usage, finishReason, error };
 }
 
 function addUsage(target, usage) {
@@ -210,17 +236,33 @@ export function createLlmTransport({
       throw err;
     }
     if (!res.ok) {
-      const err = new Error('HTTP ' + status);
+      const detail = await res.text().catch(() => '');
+      let message = 'HTTP ' + status;
+      try {
+        const parsedErr = JSON.parse(detail);
+        const raw = parsedErr?.error?.message || parsedErr?.message || parsedErr?.error;
+        if (raw) message = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      } catch {
+        if (detail && detail.length < 400 && !/<html/i.test(detail)) message = 'HTTP ' + status + ': ' + detail;
+      }
+      const err = new Error(sanitizeErrorMessage(message, [resolvedKey]));
       err.status = status;
+      if (isReasoningBudgetExhausted({ error: message })) err.reasoningBudgetExhausted = true;
       throw err;
     }
     const parsed = useStream ? await readSseResponse(res) : summarizeChatPayload(await res.json());
+    addUsage(usage, parsed.usage);
+    if (isReasoningBudgetExhausted({ error: parsed.error, finishReason: parsed.finishReason, text: parsed.text })) {
+      const err = new Error(sanitizeErrorMessage(parsed.error || 'reasoning_budget_exhausted', [resolvedKey]));
+      err.status = parsed.error ? (/econnreset|socket|bad gateway|overloaded/i.test(parsed.error) ? 502 : 500) : status;
+      err.reasoningBudgetExhausted = true;
+      throw err;
+    }
     if (parsed.error) {
       const err = new Error(parsed.error);
       err.status = /econnreset|socket|bad gateway|overloaded/i.test(parsed.error) ? 502 : 500;
       throw err;
     }
-    addUsage(usage, parsed.usage);
     return parsed.text || '';
   }
 
@@ -228,19 +270,26 @@ export function createLlmTransport({
     const t0 = performance.now();
     usage.calls++;
     let lastErr;
+    let budget = Number(maxTokens) || 2048;
+    const budgetCap = Number(process.env.LLM_MAX_TOKENS_CAP || 16_384);
+    let budgetRetries = 0;
+    const maxBudgetRetries = Math.max(0, Number(process.env.LLM_BUDGET_RETRIES || 1));
     const maxAttempts = Math.max(1, Number(maxRetries) + 1);
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let transientAttempt = 0;
+    let attemptsThisCall = 0;
+    while (true) {
       usage.httpAttempts++;
-      if (attempt > 0) usage.retries++;
+      attemptsThisCall++;
+      if (attemptsThisCall > 1) usage.retries++;
       try {
         const useJsonObject = Boolean(jsonMode) && resolvedProvider !== 'anthropic' && !jsonObjectUnsupported;
         try {
-          const text = await once(systemPrompt, userContent, { maxTokens, useJsonObject });
+          const text = await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject });
           usage.totalLatencyMs += performance.now() - t0;
           return text;
         } catch (err) {
           if (err?.retryWithoutJsonObject) {
-            const text = await once(systemPrompt, userContent, { maxTokens, useJsonObject: false });
+            const text = await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject: false });
             usage.totalLatencyMs += performance.now() - t0;
             return text;
           }
@@ -253,23 +302,29 @@ export function createLlmTransport({
           usage.totalLatencyMs += performance.now() - t0;
           throw err;
         }
+        if (err?.reasoningBudgetExhausted && budgetRetries < maxBudgetRetries) {
+          budgetRetries++;
+          usage.budgetRetries = (usage.budgetRetries || 0) + 1;
+          budget = nextReasoningBudget(budget, budgetCap);
+          await sleep(250);
+          continue;
+        }
         const status = Number(err?.status || 0);
-        const retryable = status === 429 || status === 408 || status === 409 || status >= 500 || err?.name === 'TimeoutError' || err?.name === 'AbortError';
-        if (!retryable || attempt === maxAttempts - 1) {
+        const retryable = !err?.reasoningBudgetExhausted && (status === 429 || status === 408 || status === 409 || status >= 500 || err?.name === 'TimeoutError' || err?.name === 'AbortError');
+        if (!retryable || transientAttempt === maxAttempts - 1) {
           usage.errors++;
           usage.totalLatencyMs += performance.now() - t0;
           const message = sanitizeErrorMessage(err?.message, [resolvedKey]);
-          if (retryable) throw new LlmChannelError(message, { status, attempts: attempt + 1 });
+          if (retryable) throw new LlmChannelError(message, { status, attempts: transientAttempt + 1 });
           const wrapped = new Error(message);
           wrapped.status = status;
+          if (err?.reasoningBudgetExhausted) wrapped.reasoningBudgetExhausted = true;
           throw wrapped;
         }
-        await sleep(retryDelayMs(attempt));
+        transientAttempt++;
+        await sleep(retryDelayMs(transientAttempt - 1));
       }
     }
-    usage.errors++;
-    usage.totalLatencyMs += performance.now() - t0;
-    throw lastErr;
   }
 
   return { provider, model, endpoint, callModel, usage, get jsonObjectUnsupported() { return jsonObjectUnsupported; } };
