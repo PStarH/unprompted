@@ -34,7 +34,7 @@ jobs:
           npm ci --include=optional --ignore-scripts --no-audit --no-fund
           npm rebuild better-sqlite3
       - name: Test persistent web installation
-        run: node --test test/web-install.test.js test/monitoring.test.js test/sync.test.js
+        run: node --test --test-concurrency=1 test/web-install.test.js test/durable-schema-upgrade.test.js test/monitoring.test.js test/sync.test.js test/semantic-routing-production.test.js test/artifact-recovery-matrix.test.js
       - name: Install Windows browser test tooling
         if: runner.os == 'Windows'
         shell: pwsh
@@ -84,7 +84,11 @@ jobs:
         run: npm run check:slop
 
       - name: Behavioural suite
-        run: npm test
+        run: npm test -- --test-concurrency=1
+
+      - name: Public deterministic pressure and retained-heap evidence
+        if: matrix.node == 22
+        run: node --expose-gc eval/pressure-benchmark.mjs --seed 71 --out "${{ runner.temp }}/activation-pressure.json"
 
       - name: Generalisation evaluation
         run: npm run eval
@@ -239,4 +243,29 @@ jobs:
           node-version: 22
 
       - name: Test cross-platform contributor tools
-        run: node --test test/test-runner.test.js test/check-syntax.test.js
+        run: node --test --test-concurrency=1 test/test-runner.test.js test/check-syntax.test.js
+
+  unsigned-mac-package:
+    name: Unsigned local package · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Install pinned native dependency
+        run: |
+          npm ci --include=optional --ignore-scripts --no-audit --no-fund
+          npm rebuild better-sqlite3
+      - name: Build unsigned app without client/account material
+        run: node scripts/build-macos-app.mjs --out "${{ runner.temp }}/Unprompted.app"
+      - name: Verify bundled runtime, source guides and isolated simulation
+        run: node scripts/smoke-macos-app.mjs "${{ runner.temp }}/Unprompted.app"
+      # This job does not sign, notarize, upload, publish, or assert release approval.

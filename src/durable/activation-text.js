@@ -28,11 +28,12 @@ export function analyzeActivationText(value) {
  }).join('');
  malformed ||= depth!==0;
  const lines=text.split('\n'), fresh=[];
- let fence=null, ambiguous=malformed || /`[^`\n]{0,1000}`/.test(text);
+ let fence=null, ambiguous=malformed;
  for(let i=0;i<lines.length;i++) {
   const line=lines[i];
   if (/^\s*(?:```|~~~)/.test(line)) { const marker=line.trim().slice(0,3);fence=fence===marker?null:marker;continue; }
   if(fence)continue;
+  if(/`[^`\n]{1,1000}`/.test(line))ambiguous=true;
   if(/^\s*>/.test(line))continue;
   if(/^\s*(?:--\s*$|-----Original Message-----|Begin forwarded message:)/i.test(line))break;
   if(/^\s*On\s+.{1,500}/i.test(line)) {

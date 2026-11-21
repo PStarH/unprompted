@@ -4,7 +4,7 @@ import { isAutomatedSender } from '../requests.js';
 export function scheduleStandingIntents(runtime, event) {
     if (!runtime.flags().standingIntents || !event || event.type === 'timer.due' || ['AUTOMATION', 'AGENT_SELF'].includes(event.meta?.originClass)
       || event.type === 'email.received' && isAutomatedSender(event.payload?.from) || runtime.privacy.permissionRevoked(event.connectorId) || !runtime.activationForEvent(event).activate) return;
-    if (!runtime.semanticActivation.allows(event)) return;
+    if (!runtime.semanticActivation.allows(event,{evaluation:true})) return;
     const hits = runtime.intents.prefilterHits(event, { limit: Infinity });
     if (!runtime.intents.globalBudgetOpen()) {
       const availableAt = runtime.intents.nextGlobalBudgetAt();

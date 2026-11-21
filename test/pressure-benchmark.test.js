@@ -10,3 +10,5 @@ test('asymmetric regret includes wakes and does not equate safe escalation with 
 test('shared/restart/jitter/flush/urgent track has real bounded lifecycle invariants',async()=>{
  const r=await runPressureBenchmark({heapWaves:0,heapEvents:1,includeRuntime:false});assert.equal(r.shared.events,600);assert.ok(r.shared.duplicates>0&&r.shared.reordered>0&&r.shared.restarts>0);assert.equal(r.shared.contextFailures,0);assert.equal(r.urgent.trustedUrgentSurvived,true);assert.equal(r.urgent.forgedUrgencyRefused,true);assert.equal(r.heap.waves,0);
 });
+
+ test('synthetic context oracle casing is invariant and cannot bypass a real hold or missing original',async()=>{const {syntheticContextOracle:o}=await import('../eval/pressure-benchmark.mjs');for(const text of ['READY TO PROCEED','ready to proceed','Ready to proceed']){assert.equal(o({event:{text},constraints:[],missingRecordIds:[]}).trigger,true);assert.equal(o({event:{text},constraints:[{effect:'hold'}],missingRecordIds:[]}).trigger,false);assert.equal(o({event:{text},constraints:[],missingRecordIds:['missing']}).trigger,false);}});

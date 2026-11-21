@@ -1,3 +1,4 @@
+import { StandingSemanticRouting } from './standing-semantic-routing.js';
 import { createHash } from 'node:crypto';
 import { ActivationPipeline } from './activation-pipeline.js';
 import { iso, parse } from './database.js';
@@ -12,7 +13,7 @@ const RESULT_CAP = 5000;
  * no new privacy retention path, and no separate timer or deferred queue.
  */
 export class DurableSemanticActivation {
-  constructor(runtime) { this.runtime = runtime; this.invalidate(); }
+  constructor(runtime) { this.runtime = runtime; this.routing=new StandingSemanticRouting(runtime); this.invalidate(); }
   invalidate() {
     this.pipeline = new ActivationPipeline({ coalesceWindowMs: 0, now:()=>this.runtime.database.now() });
     this.results = new Map();
@@ -22,7 +23,7 @@ export class DurableSemanticActivation {
   applyTaskPolicy(task, activation) {
     if (!this.runtime.flags().semanticGate || task?.kind !== 'standing_intent') return activation;
     let allowed = false;
-    try { allowed = this.allows(this.runtime.sourceForTask(task).eventId); } catch {}
+    try { allowed = this.allows(this.runtime.sourceForTask(task).eventId,{intentId:task.standingIntentId,intentVersion:task.intentVersion}); } catch {}
     return allowed ? activation : { ...activation, activate: false, semanticHold: true };
   }
   #event(input, receivedAt) {
@@ -64,10 +65,18 @@ export class DurableSemanticActivation {
         decide: ({ missingRecordIds }) => ({ trigger: missingRecordIds.length === 0 })
       });
       if (this.results.size >= RESULT_CAP) this.results.delete(this.results.keys().next().value);
-      this.results.set(event.id, result);
+      this.results.set(event.id, {...result,objectId:event.objectId,entityKey:event.entityKey});
     }
   }
-  allows(eventOrId) {
+  #reviewBlocked(mapped, intentId, intentVersion) {
+    for (const id of this.routing.reviewEvents(intentId, intentVersion)) {
+      const source = this.#available(id);
+      const prior = source && this.#event(source, iso(this.runtime.database.now()));
+      if (prior && (prior.objectId === mapped.objectId || prior.entityKey === mapped.entityKey)) return true;
+    }
+    return false;
+  }
+  allows(eventOrId,{evaluation=false,intentId=null,intentVersion=null}={}) {
     if (!this.runtime.flags().semanticGate) return true;
     this.#refresh();
     const id = typeof eventOrId === 'string' ? eventOrId : eventOrId?.id;
@@ -85,9 +94,14 @@ export class DurableSemanticActivation {
     // Until an explicitly grounded interpreter exists, keep those constraints
     // restrictive (including late rules at preparation/acceptance), never bypassed.
     const needsReview = constraints.some(item => !['cancel', 'retract', 'hold'].includes(item.effect));
-    const allowed = !blocker && !missing && !needsReview && result?.action === 'trigger';
-    const reason = blocker ? `blocked_by_${blocker.effect}` : missing ? 'required_record_unavailable' : needsReview ? 'constraint_requires_explicit_review' : result?.reason || 'gate_history_evicted';
-    const outcome = allowed ? 'ADMITTED' : 'SUPPRESSED';
+    const routing=this.routing.enabled();
+    const candidate=routing && this.routing.candidate(result);
+    const reviewBlocked=routing && this.#reviewBlocked(mapped,intentId,intentVersion);
+    const latest=routing ? [...this.results.entries()].filter(([,r])=>this.routing.candidate(r) && (r.objectId===mapped.objectId || r.entityKey===mapped.entityKey)).at(-1)?.[0] : id;
+    const routed=!routing || latest===id && (evaluation || this.routing.admitted(source,intentId,intentVersion));
+    const allowed = !reviewBlocked && !blocker && !missing && !needsReview && (result?.action === 'trigger' || candidate) && routed;
+    const reason = reviewBlocked ? 'semantic_review_requires_owner' : routing && !routed ? 'semantic_model_pending_or_stale' : blocker ? `blocked_by_${blocker.effect}` : missing ? 'required_record_unavailable' : needsReview ? 'constraint_requires_explicit_review' : result?.reason || 'gate_history_evicted';
+    const outcome = allowed ? routing && evaluation ? 'EVALUATE' : 'ADMITTED' : 'SUPPRESSED';
     const decisionId = `semantic:${digest([id, outcome, reason, blocker?.id || null])}`;
     this.runtime.db.prepare("INSERT OR IGNORE INTO activation_decisions(id,event_a,event_b,stage,outcome,reason_code,evaluator_version,created_at) VALUES(?,?,?,'semantic_gate',?,?,?,?)")
       .run(decisionId, id, blocker?.sourceEventId || null, outcome, reason, VERSION, iso(this.runtime.database.now()));

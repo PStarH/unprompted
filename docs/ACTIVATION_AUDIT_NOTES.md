@@ -102,3 +102,50 @@ See [ACTIVATION_PRESSURE_REVIEW.md](ACTIVATION_PRESSURE_REVIEW.md) for trusted
 authority/snapshot contracts, bounded-state fail-closed limits and the public
 seeded benchmark. These do not imply general semantic-model routing or real
 provider acceptance.
+
+
+## Optional accounted semantic routing / 可选语义路由
+
+`semanticRouting` is a separate **default-off** known boolean flag. Explicitly
+opt in through the existing local `POST /api/activation/flags` with
+`{"semanticGate":true,"semanticRouting":true}`; set `semanticRouting:false` to
+return to deterministic-only admission. No flag change was made to real user
+configuration by the audit. Either transition fences queued/in-flight work by
+bumping the existing semantic generation, including off→on cycles.
+
+For confirmed standing intents on email/document evidence, this mode uses the
+existing native `assessStandingIntent` private session, context, token/accounting,
+intent/workspace budget and SQL-commit infrastructure. It is not a new provider
+or an unmetered parallel NLP call. Unknown fresh text can be evaluated; duplicate,
+stale, restrictive, missing-original and ambiguous deterministic decisions do not
+become effect authority. An absent model/accounting context remains UNKNOWN.
+Fresh complete inputs must fit 200 subject/600 body characters; oversized or
+ambiguous input is not silently truncated into an affirmative classification.
+
+The strict result is `{matched,quote,confidence,disposition}` with CHANGE,
+IRRELEVANT, RESTRICT or REVIEW. Only grounded CHANGE with confidence >=0.8 may
+continue the **already confirmed** intent. REVIEW/RESTRICT stay restrictive;
+malformed/invented authority keys are rejected. A classification never releases
+holds, grants access, enables external writes or substitutes for preparation/
+acceptance policy. Conditional natural-language rules above still require
+explicit review. This is not generic autonomous rule execution.
+
+SQL receipts contain metadata only, are tied to source payload, intent/version,
+model version, privacy epoch and flag generation, and commit atomically with the
+existing private ACK and situation/task mutation. Late substantive evidence in the
+same trusted structural scope immediately fences old preparation/effects until a
+current receipt exists. Revocation, Forget, changed intent/context and restart
+must revalidate through existing production fences. Budget waits reuse the native
+session on retry; they do not create a second paid evaluation.
+
+See [release acceptance runbook](RELEASE_ACCEPTANCE_RUNBOOK.md). Scripted native
+RPC fixtures prove invocation, accounting and failure boundaries, **not live model
+semantic accuracy or actual provider recovery**.
+
+Unresolved native REVIEW/RESTRICT is an intent-version/mode-generation scoped
+**durable review barrier** for that trusted resource/project. It survives DB
+restart and a model-version change; a later optimistic CHANGE cannot clear it.
+The decision reason is `semantic_review_requires_owner`. Review the original
+source and explicitly reconfirm/revise the intent or change the optional mode
+before new evidence is admitted. Do not cycle modes automatically as a repair.
+Different trusted accounts/resources are not globally blocked by this review.

@@ -131,3 +131,5 @@ test('raw calendar attachment instructions require review rather than becoming s
  const text='BEGIN:VCALENDAR\nBEGIN:VEVENT\nDESCRIPTION:Cancel delivery.\nEND:VEVENT\nEND:VCALENDAR';
  assert.equal(extractConstraintFromEvent(event('ics',text)),null);assert.equal(new ActivationGate().evaluate(event('ics',text)).decision,'review');
 });
+
+test('closed fenced code is ignored, but fresh inline code ambiguity and unterminated fences still require review',()=>{assert.equal(new ActivationGate().evaluate(event('fence-clean','Notes\n```js\ncancel();hold();\n```')).decision,'silent');for(const text of ['Notes `cancel()` please','Notes\n```js\ncancel();'])assert.equal(new ActivationGate().evaluate(event('fence-bad',text)).decision,'review');});

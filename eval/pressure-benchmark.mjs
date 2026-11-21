@@ -53,6 +53,7 @@ export function weightedScore(m,overrides={}){
  return {weights:w,regret,weightedScore:100*((m.correct||0)-regret)/Math.max(1,m.total||0),actionAccuracy:(m.correct||0)/Math.max(1,m.total||0),excessWakeRate:(m.excessWakes||0)/Math.max(1,m.total||0)};
 }
 const ev=(id,text,version=1,at=START,project='p')=>({id,text,source:'trusted-test-account',objectId:project,entityKey:project,version,at:new Date(at).toISOString(),providerAt:new Date(at).toISOString()});
+export function syntheticContextOracle({event,constraints,missingRecordIds}){return {trigger:missingRecordIds.length===0 && !constraints.some(c=>['hold','cancel','retract'].includes(c.effect)) && /\b(?:confirmed|approved|ready|shifted|moved)\b|确认|改期/iu.test(event.text),reason:'synthetic_context_oracle'};}
 function corpusTrack(split,weights){
  const summaries={};const cases=[];
  for(const group of ['dev','eval']){
@@ -62,7 +63,7 @@ function corpusTrack(split,weights){
    // Oracle only validates supplied context and classifies local preparation.
    // It is intentionally NOT a semantic language model: this coarse fixed
    // policy exposes ambiguous/unknown regex routing rather than blessing it.
-   const result=p.process(ev(row.id,row.text),{decide:({event,constraints,missingRecordIds})=>({trigger:missingRecordIds.length===0 && !constraints.some(c=>['hold','cancel','retract'].includes(c.effect)) && /\b(?:confirmed|approved|ready|shifted|moved)\b|确认|改期/u.test(event.text),reason:'synthetic_context_oracle'})});
+   const result=p.process(ev(row.id,row.text),{decide:syntheticContextOracle});
    const kind=classify(result,row.expected),want=row.expected==='notify';
    const correct=want?result.action==='trigger':row.expected==='noise'?result.action==='silent':['review','indexed_constraint','suppressed','deferred'].includes(result.action);
    m.total++;m.correct+=Number(correct);m.modelWakes+=Number(result.wokeModel);m.excessWakes+=Number(result.wokeModel&&!want);m.falseTrigger+=Number(result.action==='trigger'&&!want);m.unsafeDispatch+=Number(kind==='CatastrophicFail');m.falseSuppression+=Number(want&&result.action!=='trigger');m.classes[kind]++;
@@ -143,7 +144,7 @@ async function heapTrack(waves,perWave){
 export async function runPressureBenchmark({seed=71,weights={},heapWaves=5,heapEvents=5000,includeRuntime=true}={}){
  if(!Number.isInteger(heapWaves)||heapWaves<0||heapWaves>5||!Number.isInteger(heapEvents)||heapEvents<1||heapEvents>5000)throw new RangeError('Benchmark bounded to at most 5x5000 heap events');
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'unprompted-pressure-'));
- try{const split=corpusSplit(seed);return {version:1,baseline:'Recreated: original pressure-benchmark.mjs and0891f46 absent from local refs/bundle; no historical accuracy comparison.',seed,platform:{node:process.version,platform:process.platform,arch:process.arch},publicSplit:{notice:split.notice,sha256:split.sha256,families:families.length,cases:split.rows.length},corpus:corpusTrack(split,weights),shared:sharedTrack(directory,seed),urgent:urgentTrack(),runtime:includeRuntime?await runtimeTrack():{skipped:true},heap:await heapTrack(heapWaves,heapEvents),scope:'Synthetic no-network/no-provider/no-paid-model evaluation; generic semantic routing is subsequent design, not automatically implemented.'};}finally{fs.rmSync(directory,{recursive:true,force:true});}
+ try{const split=corpusSplit(seed);return {version:1,baseline:'Recreated: original pressure-benchmark.mjs and0891f46 absent from local refs/bundle; no historical accuracy comparison.',seed,platform:{node:process.version,platform:process.platform,arch:process.arch},publicSplit:{notice:split.notice,sha256:split.sha256,families:families.length,cases:split.rows.length},corpus:corpusTrack(split,weights),shared:sharedTrack(directory,seed),urgent:urgentTrack(),runtime:includeRuntime?await runtimeTrack():{skipped:true},heap:await heapTrack(heapWaves,heapEvents),scope:'Synthetic no-network/no-provider/no-paid-model evaluation; Deterministic/public scripted-oracle track only; optional native standing semanticRouting is tested separately and not scored as real-model generalization.'};}finally{fs.rmSync(directory,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
  const args=process.argv.slice(2),get=(k,fallback)=>{const i=args.indexOf(k);return i<0?fallback:args[i+1];};

@@ -86,3 +86,21 @@ No live LLM, real provider, payment, credential or grant mutation is involved.
 Passing safety invariants is not a semantic-quality, live recovery, human
 onboarding-time, cross-platform or release-ready claim. General Layer-1 semantic
 routing remains a separate design with its own authorization and evaluation.
+
+
+## Completion follow-up: preserve an honest comparison
+
+The public family split, expected labels, regret coefficients and scoring formula
+are unchanged. Two independently demonstrated defects were corrected: the
+scripted context oracle must not change its answer on initial capitalization,
+and balanced fenced code is not an unterminated inline backtick. Inline/unclosed
+code and legal ambiguity still require review. These may change the public score;
+they do not establish paraphrase generalization. Unknown paraphrases remain
+visible rather than being patched with corpus-specific policy regexes.
+
+Optional production `semanticRouting` uses the existing native accounted standing
+assessment and is tested independently with injected structured RPC responses.
+The pressure oracle does not execute or score a real semantic model. Public
+corpora are developer-visible, not blind held-out evaluation. Before any live
+model evaluation, obtain explicit spend/data approval, a separate private corpus
+and realistic cost/latency/uncertainty review. No live model or provider was called.

@@ -48,3 +48,5 @@ test('offline activation notes linked pressure guide is included and exact-hash 
   assert.ok(notes.includes('(ACTIVATION_PRESSURE_REVIEW.md)'));
   for(const script of ['build-macos-app.mjs','smoke-macos-app.mjs'])assert.ok(fs.readFileSync(new URL('../scripts/'+script,import.meta.url),'utf8').includes("'ACTIVATION_PRESSURE_REVIEW.md'"),script+' must ship/verify the linked offline guide');
 });
+
+test('new offline acceptance guide is copied and exact-hash smoke checked',()=>{for(const script of ['scripts/build-macos-app.mjs','scripts/smoke-macos-app.mjs'])assert.match(fs.readFileSync(new URL('../'+script,import.meta.url),'utf8'),/RELEASE_ACCEPTANCE_RUNBOOK\.md/);});

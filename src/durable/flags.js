@@ -6,6 +6,7 @@ import { durableError, json, parse } from './database.js';
 export const ACTIVATION_FLAGS = Object.freeze({
   lexicalRecall: true,
   semanticGate: false,
+  semanticRouting: false,
   standingIntents: true,
   scopedCancellation: true,
   coverageProbes: true,
@@ -31,6 +32,7 @@ export function setActivationFlags(database, patch) {
   const previous = activationFlags(database), next = { ...previous, ...patch };
   database.atomic(() => {
     database.set('activation_flags', json(next)); database.bump('activation_config_version');
+    if (previous.semanticRouting !== next.semanticRouting) database.bump('activation_generation:semanticGate');
     for (const key of Object.keys(patch)) if (previous[key] !== next[key]) database.bump(`activation_generation:${key}`);
   });
   return next;

@@ -131,7 +131,7 @@ try {
   run('/usr/bin/xcrun', ['swiftc', path.join(appRoot, 'src/realtime/reminders-events.swift'), '-o', path.join(appRoot, 'src/realtime/reminders-events'), '-framework', 'EventKit', '-framework', 'AppKit', '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', path.join(appRoot, 'src/realtime/reminders-events.plist')]);
   copyApplicationTree(path.join(ROOT, 'public'), path.join(appRoot, 'public'));
   fs.mkdirSync(path.join(appRoot, 'docs'), { recursive: true });
-  for (const guide of ['REALTIME_RELAY.zh-CN.md', 'REALTIME.md', 'REGRANT_NOTES.md', 'ACTIVATION_AUDIT_NOTES.md', 'ACTIVATION_PRESSURE_REVIEW.md']) fs.copyFileSync(path.join(ROOT, 'docs', guide), path.join(appRoot, 'docs', guide));
+  for (const guide of ['REALTIME_RELAY.zh-CN.md', 'REALTIME.md', 'REGRANT_NOTES.md', 'ACTIVATION_AUDIT_NOTES.md', 'ACTIVATION_PRESSURE_REVIEW.md', 'RELEASE_ACCEPTANCE_RUNBOOK.md']) fs.copyFileSync(path.join(ROOT, 'docs', guide), path.join(appRoot, 'docs', guide));
   for (const filename of ['server.js', 'package.json']) fs.copyFileSync(path.join(ROOT, filename), path.join(appRoot, filename));
   if (provisionedGoogleClient) fs.writeFileSync(path.join(appRoot, 'google-oauth-client.json'), JSON.stringify(provisionedGoogleClient) + '\n');
   if (provisionedConnectorClients) fs.writeFileSync(path.join(appRoot, 'connector-clients.json'), JSON.stringify(provisionedConnectorClients) + '\n');
