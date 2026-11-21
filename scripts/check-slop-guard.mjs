@@ -73,6 +73,31 @@ function stripCodeAndCollectComments(source) {
       comments.push({ line: startLine, text: source.slice(start, i) });
       continue;
     }
+    if (ch === '/' && next !== '/' && next !== '*') {
+      let k = out.length - 1;
+      while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n')) k--;
+      const prevCh = k >= 0 ? out[k] : '';
+      const canStartRegex = !prevCh || '([{:;,=!?&|+-*%^~<>'.includes(prevCh) ||
+        /\b(?:return|case|throw|in|of|typeof|void|delete|new|else|do|await|yield)$/.test(out.slice(Math.max(0, k - 10), k + 1).join(''));
+      if (canStartRegex) {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < n && source[j] !== '\n') {
+          if (source[j] === '\\') { j += 2; continue; }
+          if (source[j] === '[') inClass = true;
+          else if (source[j] === ']') inClass = false;
+          else if (source[j] === '/' && !inClass) { closed = true; j++; break; }
+          j++;
+        }
+        if (closed) {
+          while (j < n && /[a-z]/i.test(source[j])) j++;
+          out.push(' '.repeat(j - i));
+          i = j;
+          continue;
+        }
+      }
+    }
     if (ch === '\'' || ch === '"' || ch === '`') {
       const quote = ch;
       out.push(' ');

@@ -23,13 +23,16 @@ export function extractConstraintFromEvent(event) {
   if (!entityKey && !targetObjectId) return null;
 
   let effect = null;
-  if (/(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu.test(text) && !/(?:\b(?:not|don't|never)\s+cancel(?:led|ed|ing)?\b|不要取消|别取消|勿取消)/iu.test(text)) {
+  if (/(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu.test(text) && !/(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu.test(text)) {
     effect = 'cancel';
   } else if (/(?:\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?)\b|撤回|撤销)/iu.test(text)) {
     effect = 'retract';
   } else if (/(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款))/iu.test(text)) {
     effect = 'hold';
-  } else if (/(?:\b(?:standing\s+rule|if\s+the\s+delivery\s+date\s+shifts|whenever\b.*\bnotify)\b|规则|每当.*通知)/iu.test(text)) {
+  } else if (
+    /(?:\b(?:standing\s+rule|if\s+the\s+delivery\s+date\s+shifts|whenever\b.*\bnotify)\b|规则|每当.*通知)/iu.test(text) &&
+    !/\b(?:per\s+standing\s+rule|shifted\s+to|changed\s+from|confirmed)\b/i.test(text)
+  ) {
     effect = 'notify_on_shift';
   }
   if (!effect) return null;

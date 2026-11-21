@@ -150,3 +150,17 @@ test('Cross-review regressions: silent commit advances watermark, standing rule 
   assert.equal(extractConstraintFromEvent({ id: 'nc-1', objectId: 'ord-9', text: 'Do not cancel order #123, proceed as scheduled.' }), null);
   assert.equal(extractConstraintFromEvent({ id: 'nc-2', objectId: 'ord-9', text: '请不要取消订单，按计划推进。' }), null);
 });
+
+test('Final verification regressions: negated cancel/abort still triggers, operational shift referencing rule still triggers', () => {
+  for (const text of [
+    'Do not cancel the Swim School session; please confirm for Friday.',
+    '不要取消会议，请确认周五时间',
+    'Do not abort the deployment; confirm go-live.',
+    '不要中止发布，请确认上线。',
+    'Per standing rule, delivery date shifted to Monday — confirmed.'
+  ]) {
+    const p = new ActivationPipeline();
+    const res = p.process({ id: 'fv-1', source: 'notion', objectId: 'o1', entityKey: 'o1', at: '2026-10-12T10:00:00Z', text });
+    assert.equal(res.action, 'trigger', `Expected trigger for: ${text}, got ${JSON.stringify(res)}`);
+  }
+});

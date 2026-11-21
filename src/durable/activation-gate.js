@@ -59,11 +59,14 @@ export function parseEpochMs(value) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+const NEGATED_CANCEL_RE = /(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu;
+
 export function extractSemanticSignals(text) {
   const input = String(text || '');
+  const scrubbed = input.replace(new RegExp(NEGATED_CANCEL_RE.source, 'giu'), ' ');
   const signals = [];
   for (const [name, re] of SEMANTIC_SIGNAL_PATTERNS) {
-    if (re.test(input)) signals.push(name);
+    if (re.test(name === 'retract_or_cancel' ? scrubbed : input)) signals.push(name);
   }
   return signals;
 }
