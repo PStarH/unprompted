@@ -1,6 +1,8 @@
+import { observationMarkup, workspaceSearchIcon } from './observation-panel.js';
 import { sourceRepairMarkup } from './source-health.js';
 import { modelControlsMarkup, bindModelControls, invalidateModelControls, parseMajor, formatMajor } from './model-controls.js';
 import { createInteractions } from './interactions.js?v=ix3';
+import { createRealtimePanel } from './realtime-panel.js';
 import './select-menu.js?v=ix2';
 import { createWorkspace } from './workspace.js';
 import { createMcpPanel } from './mcp.js';
@@ -22,6 +24,7 @@ const freshnessNames = {
 let current = null;
 let runtime = null;
 let artifactUI = null;
+let realtimeUI = null;
 let busy = false;
 let toastTimer = null;
 let lastToast = null;
@@ -1122,15 +1125,8 @@ document.addEventListener('click', async event => {
   catch (error) { toast(error.message, true); }
 });
 
-function workspaceSearchIcon() {
-  return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
-}
-
-
 function renderObservation() {
-  const monitoring = setupState?.monitoring || {};
-  const labels = { off: '自动观察已暂停', syncing: '正在同步变化', watching: '持续观察中', failed: '最近一次观察失败', expired: '观察状态已过期', starting: '正在进行首次观察' };
-  return ui`<h2>${copy('持续观察')}</h2><p class="setup-note" role="status">${copy(labels[monitoring.status] || '需要先连接工作来源')}${monitoring.lastSuccessAt ? ' · ' + copy('最近成功观察') + ' ' + time(monitoring.lastSuccessAt) : ''}</p><form data-monitor-form class="monitoring-config" data-preserve="observation-settings"><label class="setup-toggle"><input name="enabled" type="checkbox" ${monitoring.enabled ? 'checked' : ''}><span><strong>${copy('持续观察变化')}</strong><small>${copy('关闭网页后继续运行；退出本地服务后暂停。')}</small></span></label><label class="setup-field">${copy('检查间隔')}<select name="intervalMs">${[[15000,'15 秒'],[60000,'1 分钟'],[300000,'5 分钟'],[900000,'15 分钟'],[3600000,'1 小时']].map(([value,label]) => ui`<option value="${value}" ${Number(monitoring.intervalMs || 300000) === value ? 'selected' : ''}>${copy(label)}</option>`).join('')}</select></label><button type="submit" class="secondary-button">${copy('保存观察设置')}</button><button type="button" class="text-button" data-sync-now ${monitoring.running ? 'disabled' : ''}>${copy('现在检查')}</button></form>${monitoring.lastError ? ui`<details class="connection-advanced" data-preserve="source-sync-error"><summary>${copy('查看最近一次同步错误')}</summary><p class="setup-error">${escapeHtml(monitoring.lastError)}</p></details>` : ''}`;
+  return observationMarkup(setupState?.monitoring || {}, { nativeCopy, copy, ui, escapeHtml, providerNames, time });
 }
 
 let setupState = null;
@@ -1381,6 +1377,7 @@ async function refreshSetup({ quiet = false } = {}) {
     if (runtime) runtime.monitoring = setupState.monitoring;
     updateContent('setupContent', renderSetupPanel());
     updateContent('observationContent', renderObservation());
+    realtimeUI?.render();
     if (current) renderDashboard();
     if (['authorizing', 'connecting'].includes(setupState.oauth?.phase) || Object.values(setupState.connections || {}).some(source => ['starting', 'authorizing', 'verifying'].includes(source.oauth?.phase)) || setupState.monitoring?.running || setupState.workspace?.reasoning?.pending) {
       if (!oauthPollTimer) oauthPollTimer = setInterval(() => { void refreshSetup({ quiet: true }); }, 1000);
@@ -1514,6 +1511,7 @@ function renderDashboard() {
   byId('googleSetupPanel').hidden = Boolean(explicitDemo) || selectedConnection !== 'google';
   byId('observationPanel').hidden = !setupState?.workspace?.ready;
   if (setupState?.workspace?.ready) updateContent('observationContent', renderObservation());
+  realtimeUI?.render();
   if (!workspaceOnboarding.hidden) updateContent('workspaceOnboarding', renderSetupPanel({ home: true }));
   const firstSetup = !runtime?.demo?.ruleBased && !setupState?.workspace?.ready && !(state.tasks || []).length;
   byId('viewHome').classList.toggle('setting-up', firstSetup);
@@ -2345,7 +2343,7 @@ window.addEventListener('hashchange', () => {
 });
 document.addEventListener('keydown', event => {
   if (event.target.closest('input, textarea, select, [contenteditable="true"]') || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return;
-  const tab = event.target.closest('[role="tab"]');
+  const tab = event.target.closest('[role="tab"][data-filter]');
   if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
     const tabs = [...document.querySelectorAll('[data-filter]')];
@@ -2379,6 +2377,7 @@ memorySpaceUI = createMemorySpace({ context: () => ({ state: current, workspace:
   post: postJSON, applyState: render, notify: toast, go: setView });
 artifactUI = createArtifactPanel({ context: () => ({ setup: setupState }), post: postJSON, refresh: () => refreshSetup({ quiet: true }),
   applyState: render, notify: toast, language: getLocale, authorizeGoogle: form => beginGoogleAuthorization(form), authorizeSource: startSourceAuthorization });
+realtimeUI = createRealtimePanel({ state: () => setupState, update: updateContent, refresh: () => refreshSetup({ quiet: true }), text: nativeCopy });
 workspaceUI = createWorkspace({
   context: () => ({ state: current, workspace: localWorkspace, setup: setupState, connections: workspaceConnections(setupState), filter: selectedFilter }),
   update: updateContent, post: postJSON, applyState: render, notify: toast,

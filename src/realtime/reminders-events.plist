@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.unprompted.reminders-events</string>
+<key>CFBundleName</key><string>Unprompted Reminders Notifications</string>
+<key>NSRemindersUsageDescription</key><string>Observe Reminders changes to refresh only the lists you selected in Unprompted.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Observe Reminders changes to refresh only the lists you selected in Unprompted.</string>
+</dict></plist>

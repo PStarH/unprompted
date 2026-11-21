@@ -26,6 +26,7 @@ const groups = [
     ['工具连接', 'Connections', '#connectorContent'],
     ['MCP', 'MCP', '#mcpContent'],
     ['搜索', 'Search', '#googleSearchPanel'],
+    ['实时通知', 'Realtime', '#realtimePanel'],
     ['观察', 'Observation', '#observationPanel, #googleSetupPanel, #contextContent'],
     ['保存位置', 'Destinations', '#artifactPermissions']]]
 ];

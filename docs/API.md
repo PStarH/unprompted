@@ -2,6 +2,26 @@
 
 [← Documentation](README.md)
 
+## Realtime connection settings
+
+`GET /api/setup` includes a redacted `realtime` section with saved relay URL,
+configuration booleans, matched source IDs and current account-binding hashes.
+Connection keys, Slack app tokens and provider credentials are never returned.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/setup/realtime/connect` | `{url, token}`: check the relay within an 8-second network deadline, discover matching routes, save a private local configuration and enable observation without restart. A blank token reuses the saved key only for the same normalized URL. |
+| POST | `/api/setup/realtime/slack` | `{token}`: check a Slack app-level token for the currently connected Slack account, save it privately with an account binding and restart observation. Event subscriptions must already exist. |
+| POST | `/api/setup/realtime/provider` | Save provider subscription settings for a connected source; `{connector, enabled: false}` closes its local subscription first. |
+| POST | `/api/setup/realtime/verification` | `{route}`: ask the relay whether an authenticated event was delivered for a Notion route owned by the current account. |
+| POST | `/api/setup/realtime/disconnect` | `{kind: "relay" \| "slack"}`: remove saved notification credentials and close that subscription; preserve source accounts, records and periodic observation. |
+| GET | `/api/setup/realtime/guide` | Download the maintained self-hosted setup guide. |
+
+Environment-managed settings cannot be overwritten through these endpoints.
+Failed validation preserves the saved connection. Account changes during a check
+invalidate that check. Notifications still require provider subscriptions; a
+successful connection check is not proof of event delivery or full coverage.
+
 These local-source endpoints manage read access; they do not modify source
 content:
 
@@ -88,7 +108,7 @@ permissions.
 | POST | `/api/tasks/:id/prepared-work/accept` | Exact `preparedWorkReviewToken` as `reviewToken`; accept the current local standing-goal draft/brief and finish this follow-up. Records one explicit acceptance; performs no provider write |
 | POST | `/api/tasks/:id/prepared-work/retry` | Current `inputVersion`; retry an active standing-goal preparation. Returns 202 with `jobId` and `state`; paused, stale or closed work returns 409 |
 | POST | `/api/tasks/:id/resume-yield` | `expectedVersion`; resume a task previously yielded to the user |
-| POST | `/api/tasks/:id/artifacts/:artifactId/undo` | Undo a reversible local artifact action by `artifactId` |
+| POST | `/api/tasks/:id/artifacts/:artifactId/undo` | Undo a verified, unchanged artifact by request `artifactId` through provider readback/removal (Google, Microsoft, Notion only); persistent workspace and explicit user action required. Not a general local undo; refuses changed/unsupported artifacts and keeps unconfirmed removal unknown. |
 | GET | `/api/situations` | Bounded list of active evidence-backed Situations; tasks expose their `situationId` when linked |
 | GET | `/api/standing-intents` | Saved standing goals and their versions |
 | POST | `/api/standing-intents` | `confirmed:true`, `description`, `desiredOutcome`, bounded `prefilter`, optional `predicate`, `scope`, `autonomy`, `budget`, `expiresAt`; external writes remain prohibited |

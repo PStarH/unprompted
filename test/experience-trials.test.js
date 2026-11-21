@@ -439,6 +439,19 @@ test('promotion snapshots the new revision and carries only a compatible same-co
   assert.equal(context.trials.latest(overflowed.id).adoptedRevision, null);
   assert.equal(context.trials.latest(overflowed.id).attestationOf, null);
   assert.equal(context.experiences.validTrialPass(promotedOverflow), false);
+  for (const purpose of ['inspect', 'automatic', 'supervised_trial']) {
+    assert.equal(context.experiences.retrieve({ scopes: context.scopes, purpose, allowedExperienceId: overflowed.id })
+      .some(item => item.id === overflowed.id), false, `${purpose}: overflow snapshot cannot enable retrieval`);
+  }
+  const snapshot = context.experiences.latestContentVersion(overflowed.id);
+  assert.equal(snapshot.revision, 2);
+  assert.equal(context.database.db.prepare('SELECT COUNT(*) n FROM experience_trials WHERE experience_id=? AND (adopted_revision=2 OR attestation_of IS NOT NULL)')
+    .get(overflowed.id).n, 0, 'no stale pass is transferred to the overflow snapshot');
+  // If the overflow edge is later repaired, the active snapshot still has no current pass.
+  context.database.db.prepare("DELETE FROM lineage WHERE source_kind='experience' AND source_id=? AND derived_kind='experience' AND derived_id=?")
+    .run(parentSource.id, overflowed.id);
+  assert.equal(context.experiences.validTrialPass(context.experiences.get(overflowed.id)), false);
+  assert.equal(context.experiences.retrieve({ scopes: context.scopes, purpose: 'automatic' }).some(item => item.id === overflowed.id), false);
 });
 
 test('rollback, revalidation and legacy baselines stay explicit and never inherit a pass', async t => {

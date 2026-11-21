@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Connector, ConnectorError, toNormalizedEvents } from './connector.js';
 import { providerJSON } from './http.js';
+import { watchSlackSocket } from './slack-socket.js';
 
 const ORIGIN = 'https://slack.com';
 const WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
@@ -27,9 +28,14 @@ function plain(value, fallback, max = 120) {
 }
 
 export class SlackConnector extends Connector {
-  constructor({ auth, account, fetchImpl = globalThis.fetch, now = Date.now, scopes = [] } = {}) {
+  constructor({ auth, account, fetchImpl = globalThis.fetch, now = Date.now, scopes = [], socketToken = '' } = {}) {
     super({ id: 'slack', kind: 'slack', fetchImpl });
     Object.assign(this, { auth, account, scopes: [...scopes], now, live: Boolean(account?.id && auth), shadow: true });
+    if (socketToken) {
+      this.realtimeTransport = 'slack_socket_mode';
+      this.realtimeCoverage = 'partial'; // A socket hello does not prove event scope or conversation coverage.
+      this.watch = options => watchSlackSocket({ ...options, token: socketToken, teamId: this.#ids().teamId, fetchImpl: this.fetchImpl });
+    }
   }
   get channelsEnabled() { return this.scopes.includes('channels:history') || this.scopes.includes('groups:history'); }
   validate() { return { ok: this.live, missing: this.live ? [] : ['Slack authorization'], detail: 'Read direct messages and group direct messages for the connected Slack user.' }; }

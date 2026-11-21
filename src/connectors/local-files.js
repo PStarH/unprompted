@@ -56,7 +56,34 @@ export class LocalFilesConnector extends Connector {
       account: { id: scopeId, label: 'Selected local folders' } });
   }
   validate() { return { ok: this.live, missing: this.live ? [] : ['Selected local folder'], detail: 'Read Markdown and UTF-8 text in explicitly selected folders.' }; }
-  capabilities() { return { ...super.capabilities(), read: this.live ? ['local.selected_text'] : [], incremental: this.live ? ['local.snapshot'] : [], observation: this.live ? 'poll' : 'none' }; }
+  get realtimeTransport() { return 'filesystem'; }
+  capabilities() { return { ...super.capabilities(), read: this.live ? ['local.selected_text'] : [], incremental: this.live ? ['local.snapshot'] : [], observation: this.live ? 'filesystem' : 'none' }; }
+  watch({ signal, onChange, onReady, onError }) {
+    if (signal.aborted) return;
+    const watchers = [];
+    let debounce;
+    const close = () => { clearTimeout(debounce); for (const watcher of watchers) watcher.close(); };
+    signal.addEventListener('abort', close, { once: true });
+    try {
+      for (const root of this.roots) {
+        if (canonicalLocalRoot(root.path) !== root.path) throw new Error('Folder identity changed.');
+        const identity = fs.statSync(root.path);
+        const watcher = fs.watch(root.path, { recursive: true, persistent: false }, (_event, filename) => {
+          if (signal.aborted) return;
+          try {
+            const current = fs.statSync(root.path);
+            if (current.dev !== identity.dev || current.ino !== identity.ino || canonicalLocalRoot(root.path) !== root.path) throw new Error('Folder identity changed.');
+          } catch (error) { onError(error); return; }
+          if (filename && String(filename).split(/[\\/]/).some(part => part.startsWith('.') || IGNORED.has(part))) return;
+          // Bound burst latency: keep the first deadline instead of postponing forever.
+          if (!debounce) debounce = setTimeout(() => { debounce = null; if (!signal.aborted) onChange(); }, 100);
+        });
+        watchers.push(watcher);
+        watcher.on('error', onError);
+      }
+      onReady();
+    } catch (error) { close(); throw error; }
+  }
   async listHistoricalEvents({ limit = 20 } = {}) {
     if (!this.live) return { events: [], networkCalls: 0, unavailable: true };
     const page = await this.pull({ cursor: null });

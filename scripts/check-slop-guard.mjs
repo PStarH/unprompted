@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { documentedRouteDrift } from './api-doc-routes.mjs';
 /**
  * Deterministic Slop Guard — Enforces Lauren Tan's "All Code Is Slop (Except Mine)"
  * Poteto Pyramid Layer 2 (Deterministic Static Checks) with root-fix diagnostics.
@@ -278,6 +279,11 @@ for (const route of serverRoutes) {
     fail('api-doc-drift', route,
       `Root fix: Document ${route} in docs/API.md in the same PR (method, request/response contract, and error semantics).`);
   }
+}
+
+for (const route of documentedRouteDrift(serverCode, apiDoc)) {
+  fail('api-doc-phantom-route', route,
+    'Root fix: Remove the unsupported API promise or add its tested handler. This check covers path existence, not methods or permissions.');
 }
 
 if (failures.length > 0) {

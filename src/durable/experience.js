@@ -1,3 +1,5 @@
+import { normalizedEditRatio } from './experience-text.js';
+export { normalizedEditRatio } from './experience-text.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { durableError, iso, json, parse } from './database.js';
 import { FeatureRegistry, scopeMatches } from './context.js';
@@ -554,7 +556,10 @@ export class ExperienceService {
       // into a new attestation.
       const trial = this.currentTrialPass(experience, { now });
       const nextRevision = experience.revision + 1, at = iso(now);
-      if (this.sourceUnavailable(id) || this.sourceRevoked(id)) throw durableError('PROMOTION_INELIGIBLE', 'Experience provenance is unavailable or revoked.', 409); const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,last_verified_at=COALESCE(last_verified_at,?),updated_at=? WHERE id=? AND revision=? AND status='candidate'")
+      // Overflow or unavailable provenance must not be copied into a new
+      // attestation, but bounded mechanical promotion may still snapshot the
+      // revision. retrieve() and currentTrialPass already fail closed.
+      const changed = this.db.prepare("UPDATE experiences SET status='active',revision=revision+1,last_verified_at=COALESCE(last_verified_at,?),updated_at=? WHERE id=? AND revision=? AND status='candidate'")
         .run(at, at, id, expectedRevision);
       if (!changed.changes) throw durableError('EXPERIENCE_CHANGED', 'The Experience revision changed during promotion.');
       const promoted = this.get(id);
@@ -755,17 +760,4 @@ export function arbitrateExperiences({ safety = [], currentUser = [], policies =
     else decisions.push({ directiveKey, record: first, advisoryOnly: first.authority >= 6 || first.advisoryOnly === true, effect: first.effect });
   }
   return { decisions, conflicts, advisory, hasUnresolvedConflict: conflicts.length > 0, authorizationRequired: true };
-}
-
-export function normalizedEditRatio(before, after) {
-  const tokenize = text => (String(text).normalize('NFKC').match(/[\p{Script=Han}]|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) || []).slice(0, 2048);
-  const left = tokenize(before), right = tokenize(after);
-  if (!left.length && !right.length) return 0;
-  let previous = Uint16Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= left.length; i++) {
-    const current = new Uint16Array(right.length + 1); current[0] = i;
-    for (let j = 1; j <= right.length; j++) current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + Number(left[i - 1] !== right[j - 1]));
-    previous = current;
-  }
-  return previous[right.length] / Math.max(left.length, right.length);
 }

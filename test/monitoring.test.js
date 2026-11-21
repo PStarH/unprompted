@@ -203,3 +203,29 @@ test('remaining pages receive bounded prompt continuations, while failures and p
   assert.equal(f.timers.length, 0);
   monitor.stop();
 });
+
+test('local subscriptions remove their source from periodic passes and disabling closes them', async t => {
+  const f = fixture(t);
+  let watcher, events = 0;
+  const passes = [];
+  const connector = { id: 'local_files', live: true, watch(options) { watcher = options; options.onReady(); } };
+  const monitor = new MonitoringService({ setup: f.setup, connectors: [connector], now: f.now,
+    setTimer: f.setTimer, clearTimer: f.clearTimer, sync: {
+      async run(options) { passes.push(options); return { results: options.excludeIds.length ? [] : [{ connector: 'local_files' }] }; },
+      async runConnector() { events++; return { connector: 'local_files', failed: false }; }
+    } });
+  t.after(() => monitor.stop());
+  await monitor.setSettings({ enabled: true }); await monitor.whenIdle();
+  assert.equal(monitor.describe().sources[0].mode, 'realtime');
+  f.timers.shift().callback(); await monitor.whenIdle();
+  assert.deepEqual(passes.at(-1).excludeIds, ['local_files']);
+  const before = events;
+  watcher.onChange(); await monitor.whenIdle();
+  assert.equal(events, before + 1);
+  assert.equal(monitor.describe().status, 'watching');
+  await monitor.setSettings({ enabled: false });
+  assert.equal(watcher.signal.aborted, true);
+  watcher.onChange(); await monitor.whenIdle();
+  assert.equal(events, before + 1);
+  assert.equal(monitor.describe().status, 'off');
+});

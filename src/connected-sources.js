@@ -16,7 +16,8 @@ export function connectedSources(setup, { fetchImpl = globalThis.fetch, nativeBr
   const cloud = [['github', GitHubConnector], ['microsoft', OutlookConnector], ['slack', SlackConnector], ['notion', NotionConnector], ['todoist', TodoistConnector]].flatMap(([id, Constructor]) => {
     const saved = setup.getConnection(id);
     if (!saved.accessToken || !saved.account?.id) return [];
-    const connector = new Constructor({ account: saved.account, scopes: saved.scopes || [], auth: new SavedConnectionAuth(setup, id, { fetchImpl }), fetchImpl });
+    const connector = new Constructor({ account: saved.account, scopes: saved.scopes || [], auth: new SavedConnectionAuth(setup, id, { fetchImpl }), fetchImpl,
+      ...(id === 'slack' ? { socketToken: process.env.UNPROMPTED_SLACK_APP_TOKEN || '' } : {}) });
     // Refresh can reduce a provider grant without rebuilding the runtime. Never
     // report the old scopes, or scopes belonging to a replacement account.
     Object.defineProperty(connector, 'scopes', { configurable: true, enumerable: true, get() {

@@ -9,124 +9,41 @@ export class HttpRequestError extends Error {
   }
 }
 
-/** Read one bounded JSON request body with both idle and total time limits. */
-export async function readJsonBody(req, {
-  maxBytes = 1024 * 1024,
-  timeoutMs = 30_000,
-  idleTimeoutMs = 10_000
-} = {}) {
+/** Decode JSON only after the common bounded byte reader has completed. */
+export async function readJsonBody(req, { maxBytes = 1024 * 1024, timeoutMs = 30_000, idleTimeoutMs = 10_000 } = {}) {
   if (!req.headers['content-type']?.startsWith('application/json')) {
-    throw new HttpRequestError('Expected application/json', {
-      closeConnection: req.complete !== true
-    });
+    throw new HttpRequestError('Expected application/json', { closeConnection: req.complete !== true });
   }
-
-  const declaredLength = Number(req.headers['content-length']);
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    throw new HttpRequestError('Request too large', { status: 413, closeConnection: true });
-  }
-
-  return new Promise((resolve, reject) => {
-    let complete = false;
-    let bodyBytes = 0;
-    const chunks = [];
-    let totalTimer;
-    let idleTimer;
-
-    const cleanup = () => {
-      clearTimeout(totalTimer);
-      clearTimeout(idleTimer);
-      req.removeListener('data', onData);
-      req.removeListener('end', onEnd);
-      req.removeListener('aborted', onAborted);
-      req.removeListener('error', onError);
-    };
-    const fail = error => {
-      if (complete) return;
-      complete = true;
-      cleanup();
-      reject(error);
-    };
-    const resetIdleTimer = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => fail(new HttpRequestError('Request body timed out while waiting for data.', {
-        status: 408,
-        closeConnection: true
-      })), idleTimeoutMs);
-    };
-    const onData = chunk => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (bodyBytes + buffer.length > maxBytes) {
-        fail(new HttpRequestError('Request too large', { status: 413, closeConnection: true }));
-        return;
-      }
-      bodyBytes += buffer.length;
-      chunks.push(buffer);
-      resetIdleTimer();
-    };
-    const onEnd = () => {
-      if (complete) return;
-      complete = true;
-      cleanup();
-      const raw = Buffer.concat(chunks, bodyBytes).toString('utf8');
-      if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); }
-      catch { reject(new HttpRequestError('Request body is not valid JSON.')); }
-    };
-    const onAborted = () => fail(new HttpRequestError('Request body was interrupted.', {
-      status: 400,
-      closeConnection: true
-    }));
-    const onError = () => fail(new HttpRequestError('Could not read the request body.', {
-      status: 400,
-      closeConnection: true
-    }));
-
-    req.on('data', onData);
-    req.once('end', onEnd);
-    req.once('aborted', onAborted);
-    req.once('error', onError);
-    totalTimer = setTimeout(() => fail(new HttpRequestError('Request body exceeded its time limit.', {
-      status: 408,
-      closeConnection: true
-    })), timeoutMs);
-    resetIdleTimer();
-  });
+  const raw = await readBoundedBody(req, { maxBytes, timeoutMs, idleTimeoutMs, strictLength: false });
+  if (!raw.length) return {};
+  try { return JSON.parse(raw.toString('utf8')); }
+  catch { throw new HttpRequestError('Request body is not valid JSON.'); }
 }
 
-/**
- * Read one bounded raw request body with both idle and total time limits.
- *
- * The caller must verify any signature over the returned bytes before parsing
- * them. Unlike readJsonBody this never decodes or parses, so a signed raw body
- * can be authenticated exactly as it arrived.
- */
-export async function readRawBody(req, {
-  maxBytes = 256 * 1024,
-  timeoutMs = 10_000,
-  idleTimeoutMs = 5_000
-} = {}) {
-  const declaredHeader = req.headers['content-length'];
-  if (declaredHeader != null) {
-    const declaredLength = Number(declaredHeader);
-    if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+/** Signed callers receive the original bytes and must authenticate before parsing. */
+export function readRawBody(req, { maxBytes = 256 * 1024, timeoutMs = 10_000, idleTimeoutMs = 5_000 } = {}) {
+  return readBoundedBody(req, { maxBytes, timeoutMs, idleTimeoutMs, strictLength: true });
+}
+
+/** One lifecycle owns listeners, buffers, and the earliest idle/total deadline. */
+async function readBoundedBody(req, { maxBytes, timeoutMs, idleTimeoutMs, strictLength }) {
+  const header = req.headers['content-length'];
+  if (header != null) {
+    const length = Number(header);
+    if (strictLength && (!Number.isSafeInteger(length) || length < 0)) {
       throw new HttpRequestError('Invalid request length.', { closeConnection: true });
     }
-    if (declaredLength > maxBytes) {
+    if (Number.isFinite(length) && length > maxBytes) {
       throw new HttpRequestError('Request too large', { status: 413, closeConnection: true });
     }
   }
-
   return new Promise((resolve, reject) => {
-    let complete = false;
-    let bodyBytes = 0;
+    let complete = false, bodyBytes = 0, timer;
     const chunks = [];
-    let totalTimer;
-    let idleTimer;
-
+    const totalAt = Date.now() + timeoutMs;
+    let idleAt = Date.now() + idleTimeoutMs;
     const cleanup = () => {
-      clearTimeout(totalTimer);
-      clearTimeout(idleTimer);
+      clearTimeout(timer);
       req.removeListener('data', onData);
       req.removeListener('end', onEnd);
       req.removeListener('aborted', onAborted);
@@ -138,14 +55,19 @@ export async function readRawBody(req, {
       cleanup();
       reject(error);
     };
-    const resetIdleTimer = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => fail(new HttpRequestError('Request body timed out while waiting for data.', {
-        status: 408,
-        closeConnection: true
-      })), idleTimeoutMs);
+    const armDeadline = () => {
+      clearTimeout(timer);
+      const due = Math.min(totalAt, idleAt);
+      timer = setTimeout(() => {
+        const now = Date.now();
+        if (now < due) return armDeadline();
+        fail(new HttpRequestError(totalAt <= idleAt
+          ? 'Request body exceeded its time limit.' : 'Request body timed out while waiting for data.',
+        { status: 408, closeConnection: true }));
+      }, Math.max(0, due - Date.now()));
     };
     const onData = chunk => {
+      if (complete) return;
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       if (bodyBytes + buffer.length > maxBytes) {
         fail(new HttpRequestError('Request too large', { status: 413, closeConnection: true }));
@@ -153,7 +75,8 @@ export async function readRawBody(req, {
       }
       bodyBytes += buffer.length;
       chunks.push(buffer);
-      resetIdleTimer();
+      idleAt = Date.now() + idleTimeoutMs;
+      armDeadline();
     };
     const onEnd = () => {
       if (complete) return;
@@ -161,24 +84,13 @@ export async function readRawBody(req, {
       cleanup();
       resolve(Buffer.concat(chunks, bodyBytes));
     };
-    const onAborted = () => fail(new HttpRequestError('Request body was interrupted.', {
-      status: 400,
-      closeConnection: true
-    }));
-    const onError = () => fail(new HttpRequestError('Could not read the request body.', {
-      status: 400,
-      closeConnection: true
-    }));
-
+    const onAborted = () => fail(new HttpRequestError('Request body was interrupted.', { status: 400, closeConnection: true }));
+    const onError = () => fail(new HttpRequestError('Could not read the request body.', { status: 400, closeConnection: true }));
     req.on('data', onData);
     req.once('end', onEnd);
     req.once('aborted', onAborted);
     req.once('error', onError);
-    totalTimer = setTimeout(() => fail(new HttpRequestError('Request body exceeded its time limit.', {
-      status: 408,
-      closeConnection: true
-    })), timeoutMs);
-    resetIdleTimer();
+    armDeadline();
   });
 }
 

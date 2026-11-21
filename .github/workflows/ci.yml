@@ -80,6 +80,9 @@ jobs:
       - name: Public files and documentation
         run: npm run check:public
 
+      - name: Architecture and safety ratchets
+        run: npm run check:slop
+
       - name: Behavioural suite
         run: npm test
 
@@ -172,6 +175,11 @@ jobs:
           UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
         run: npm run test:appearance
 
+      - name: Run calm controls and modal accessibility contract
+        env:
+          UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
+        run: npm run test:calm-ui
+
       - name: Run real-workspace onboarding contract
         env:
           UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
@@ -181,6 +189,11 @@ jobs:
         env:
           UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
         run: npm run test:connections
+
+      - name: Run realtime notification setup contract
+        env:
+          UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
+        run: npm run test:realtime-ui
 
       - name: Run durable workspace interaction contract
         env:

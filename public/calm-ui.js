@@ -1,5 +1,8 @@
-// Calm Center-Stage Focus, Precision Scrubbers, Nav Gliders & Command Palette
-// Progressively enhances existing views without altering DOM IDs, app.js LOC, or timer budgets.
+import { enhanceAttentionSettings } from './calm-controls.js';
+
+const t = (zh, en) => document.documentElement.lang.startsWith('zh') ? zh : en;
+const localeListeners = new Set();
+const onLocale = (node, callback) => localeListeners.add({ node, callback });
 
 const byId = id => document.getElementById(id);
 
@@ -46,7 +49,10 @@ function installCalmHome() {
       if (!isCalm) el.classList.remove('calm-tucked');
       else el.classList.toggle('calm-tucked', revealedSection !== id);
     }
+    byId('calmAmbientToggle').setAttribute('aria-expanded', String(!isCalm || revealedSection === 'homeAmbient'));
     dock.querySelectorAll('[data-calm-section]').forEach(btn => {
+      btn.setAttribute('aria-controls', btn.dataset.calmSection);
+      btn.setAttribute('aria-expanded', String(!isCalm || btn.dataset.calmSection === revealedSection));
       btn.classList.toggle('is-active', btn.dataset.calmSection === revealedSection);
     });
   };
@@ -69,13 +75,13 @@ function installCalmHome() {
     const next = !home.classList.contains('calm-focus-active');
     home.classList.toggle('calm-focus-active', next);
     byId('calmFocusToggle').setAttribute('aria-pressed', String(next));
-    byId('calmFocusToggle').textContent = next ? '专注视图' : '全部展开';
+    byId('calmFocusToggle').textContent = next ? t('专注视图', 'Focus view') : t('全部展开', 'All sections');
     if (!next) revealedSection = null;
     syncVisibility();
   });
 
   const syncSummary = () => {
-    const statusText = byId('agentStatus')?.textContent?.trim() || byId('sidebarStatus')?.textContent?.trim() || '正在照看';
+    const statusText = byId('agentStatus')?.textContent?.trim() || byId('sidebarStatus')?.textContent?.trim() || t('正在照看', 'Watching');
     const countsText = byId('homeCounts')?.textContent?.trim() || '';
     const label = countsText ? `${statusText} · ${countsText}` : statusText;
     const btn = byId('calmAmbientToggle');
@@ -86,174 +92,40 @@ function installCalmHome() {
     const el = byId(id);
     if (el) observer.observe(el, { childList: true, subtree: true, characterData: true });
   }
-  syncSummary();
-  syncVisibility();
-}
-
-function buildScrubber({ label, input, min, max, step, presets, format }) {
-  const row = document.createElement('div');
-  row.className = 'calm-ctrl-row';
-  const current = Math.min(max, Math.max(min, Number(input.value || 0)));
-  row.innerHTML = `
-    <div class="calm-ctrl-head"><strong>${label}</strong><span class="calm-ctrl-val"></span></div>
-    <div class="calm-track">
-      <div class="calm-track-fill"></div>
-      <div class="calm-track-needle"></div>
-      <input type="range" min="${min}" max="${max}" step="${step}" value="${current}" aria-label="${label}">
-    </div>
-    <div class="calm-ticks">${presets.map(v => `<button type="button" data-preset="${v}">${format(v)}</button>`).join('')}</div>`;
-  const valEl = row.querySelector('.calm-ctrl-val');
-  const fill = row.querySelector('.calm-track-fill');
-  const needle = row.querySelector('.calm-track-needle');
-  const range = row.querySelector('input[type="range"]');
-
-  const paint = v => {
-    const clamped = Math.min(max, Math.max(min, Number(v)));
-    const pct = max > min ? ((clamped - min) / (max - min)) * 100 : 0;
-    fill.style.width = `${pct}%`;
-    needle.style.left = `${Math.max(1, Math.min(99, pct))}%`;
-    valEl.textContent = format(clamped);
-    range.value = String(clamped);
-    if (String(input.value) !== String(clamped)) {
-      input.value = String(clamped);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+  const localize = () => {
+    byId('calmFocusToggle').textContent = home.classList.contains('calm-focus-active') ? t('专注视图', 'Focus view') : t('全部展开', 'All sections');
+    byId('calmCmdTrigger').innerHTML = `${t('命令', 'Commands')} <kbd>⌘K</kbd>`;
+    const labels = { homeAmbient: ['后台动态', 'Background activity'], durableDigestContent: ['汇总', 'Digest'], parkedContent: ['已搁置', 'Parked'] };
+    for (const button of dock.querySelectorAll('[data-calm-section]')) button.textContent = t(...labels[button.dataset.calmSection]);
+    dock.querySelector('.calm-dock-hint').textContent = t('⌘K 全部操作', '⌘K All actions');
+    byId('calmAmbientToggle').setAttribute('aria-controls', 'homeAmbient'); syncSummary();
   };
-  range.addEventListener('input', () => paint(range.value));
-  row.querySelector('.calm-ticks').addEventListener('click', e => {
-    const btn = e.target.closest('[data-preset]');
-    if (btn) paint(btn.dataset.preset);
-  });
-  paint(current);
-  return row;
-}
-
-function buildQuietBand(startInput, endInput) {
-  const row = document.createElement('div');
-  row.className = 'calm-ctrl-row';
-  row.innerHTML = `
-    <div class="calm-ctrl-head"><strong>免打扰时段（拖动涂抹）</strong><span class="calm-ctrl-val"></span></div>
-    <div class="calm-band" role="group" aria-label="24 小时免打扰时段"></div>
-    <div class="calm-ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>`;
-  const valEl = row.querySelector('.calm-ctrl-val');
-  const band = row.querySelector('.calm-band');
-  const hours = Array.from({ length: 24 }, () => false);
-  const s = startInput.value === '' ? null : Number(startInput.value);
-  const e = endInput.value === '' ? null : Number(endInput.value);
-  if (s !== null && e !== null && Number.isInteger(s) && Number.isInteger(e)) {
-    for (let h = 0; h < 24; h++) hours[h] = s < e ? (h >= s && h < e) : (h >= s || h < e);
-  }
-  const cells = hours.map((_, h) => {
-    const cell = document.createElement('div');
-    cell.className = 'calm-band-cell';
-    cell.dataset.hour = String(h);
-    cell.title = `${String(h).padStart(2, '0')}:00`;
-    band.appendChild(cell);
-    return cell;
-  });
-
-  const syncBand = () => {
-    const active = [];
-    for (let h = 0; h < 24; h++) {
-      const on = hours[h];
-      const prev = hours[(h + 23) % 24];
-      const next = hours[(h + 1) % 24];
-      cells[h].classList.toggle('is-on', on);
-      cells[h].classList.toggle('is-cap-l', on && !prev);
-      cells[h].classList.toggle('is-cap-r', on && !next);
-      if (on) active.push(h);
-    }
-    if (!active.length) {
-      startInput.value = '';
-      endInput.value = '';
-      valEl.textContent = '未开启';
-      return;
-    }
-    let start = active[0];
-    for (const h of active) if (!hours[(h + 23) % 24]) { start = h; break; }
-    let end = (start + 1) % 24;
-    while (hours[end] && end !== start) end = (end + 1) % 24;
-    startInput.value = String(start);
-    endInput.value = String(end);
-    valEl.textContent = `${String(start).padStart(2, '0')}:00 – ${String(end).padStart(2, '0')}:00`;
-  };
-
-  let painting = null;
-  band.addEventListener('pointerdown', ev => {
-    const cell = ev.target.closest('.calm-band-cell');
-    if (!cell) return;
-    const h = Number(cell.dataset.hour);
-    painting = !hours[h];
-    hours[h] = painting;
-    syncBand();
-  });
-  band.addEventListener('pointerover', ev => {
-    if (painting === null) return;
-    const cell = ev.target.closest('.calm-band-cell');
-    if (!cell) return;
-    const h = Number(cell.dataset.hour);
-    if (hours[h] !== painting) {
-      hours[h] = painting;
-      syncBand();
-    }
-  });
-  window.addEventListener('pointerup', () => { painting = null; });
-  syncBand();
-  return row;
-}
-
-function enhanceAttentionSettings() {
-  const host = byId('durableSettingsContent');
-  if (!host) return;
-  const apply = () => {
-    const form = host.querySelector('form[data-attention-settings]');
-    if (!form || form.dataset.calmEnhanced === '1') return;
-    const hourly = form.querySelector('input[name="hourly"]');
-    const interval = form.querySelector('input[name="interval"]');
-    const qStart = form.querySelector('input[name="quietStart"]');
-    const qEnd = form.querySelector('input[name="quietEnd"]');
-    if (!hourly || !interval || !qStart || !qEnd) return;
-    form.dataset.calmEnhanced = '1';
-    for (const inp of [hourly, interval, qStart, qEnd]) inp.closest('label')?.classList.add('calm-source-hidden');
-    const wrap = document.createElement('div');
-    wrap.className = 'calm-scrubber-group';
-    wrap.append(
-      buildScrubber({ label: '每小时最多主动询问', input: hourly, min: 0, max: 20, step: 1, presets: [0, 3, 6, 12, 20], format: v => `${v} 次/时` }),
-      buildScrubber({ label: '最短提醒间隔', input: interval, min: 0, max: 240, step: 1, presets: [0, 15, 30, 60, 120, 240], format: v => v >= 60 ? `${Math.floor(v / 60)}h${v % 60 ? ` ${v % 60}m` : ''}` : `${v}m` }),
-      buildQuietBand(qStart, qEnd)
-    );
-    form.insertBefore(wrap, form.firstChild);
-  };
-  new MutationObserver(apply).observe(host, { childList: true, subtree: true });
-  apply();
+  onLocale(home, localize); localize(); syncVisibility();
 }
 
 function attachGlider(container, activeSelector, mode = 'line') {
   if (!container || container.classList.contains('has-calm-glider')) return;
   container.classList.add('has-calm-glider');
-  const glider = document.createElement('span');
-  glider.className = 'calm-nav-glider';
-  glider.setAttribute('aria-hidden', 'true');
-  container.appendChild(glider);
+  const position = (name, value) => container.style.setProperty(`--calm-glider-${name}`, value);
   const place = () => {
     const active = container.querySelector(activeSelector);
     if (!active || active.offsetWidth === 0) return;
     if (mode === 'pill') {
-      glider.style.width = `${active.offsetWidth}px`;
-      glider.style.height = `${Math.max(24, active.offsetHeight - 4)}px`;
-      glider.style.transform = `translateX(${active.offsetLeft}px)`;
+      position('width', `${active.offsetWidth}px`);
+      position('height', `${Math.max(24, active.offsetHeight - 4)}px`);
+      position('transform', `translateX(${active.offsetLeft}px)`);
       return;
     }
     const vertical = container.getAttribute('aria-orientation') === 'vertical' || container.offsetHeight > container.offsetWidth;
     container.classList.toggle('is-vertical', vertical);
     if (vertical) {
-      glider.style.width = '2px';
-      glider.style.height = `${active.offsetHeight}px`;
-      glider.style.transform = `translateY(${active.offsetTop}px)`;
+      position('width', '2px');
+      position('height', `${active.offsetHeight}px`);
+      position('transform', `translateY(${active.offsetTop}px)`);
     } else {
-      glider.style.height = '2px';
-      glider.style.width = `${active.offsetWidth}px`;
-      glider.style.transform = `translateX(${active.offsetLeft}px)`;
+      position('height', '2px');
+      position('width', `${active.offsetWidth}px`);
+      position('transform', `translateX(${active.offsetLeft}px)`);
     }
   };
   container.addEventListener('click', place);
@@ -270,80 +142,88 @@ function installNavGliders() {
 
 function installCommandPalette() {
   if (byId('calmCmdMask')) return;
-  const mask = document.createElement('div');
-  mask.id = 'calmCmdMask';
-  mask.className = 'calm-cmd-mask';
-  mask.hidden = true;
-  mask.innerHTML = `
-    <div class="calm-cmd-panel" role="dialog" aria-label="快捷命令">
-      <input id="calmCmdInput" type="search" placeholder="输入跳转页面或操作…" autocomplete="off">
-      <div id="calmCmdList" class="calm-cmd-list"></div>
-    </div>`;
+  const mask = document.createElement('dialog'); mask.id = 'calmCmdMask'; mask.className = 'calm-cmd-mask'; mask.hidden = true;
+  mask.setAttribute('aria-modal', 'true');
+  mask.innerHTML = '<div class="calm-cmd-panel"><button type="button" class="text-button calm-cmd-close"></button><input id="calmCmdInput" type="search" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="calmCmdList" aria-expanded="true"><div id="calmCmdList" class="calm-cmd-list" role="listbox"></div></div>';
   document.body.appendChild(mask);
-
   const navigate = view => document.querySelector(`.nav-item[data-view="${view}"]`)?.click();
-  const commands = [
-    { label: '切到工作台（专注视图）', hint: 'G', run: () => navigate('home') },
-    { label: '查看日志与效果指标', hint: '日志', run: () => navigate('activity') },
-    { label: '搜索记忆、规则与经验', hint: '记忆', run: () => navigate('memory') },
-    { label: '管理连接与授权范围', hint: '连接', run: () => navigate('sources') },
-    { label: '设置提醒滑轨、免打扰与护栏', hint: '设置', run: () => navigate('preferences') },
-    { label: '切换专注视图 / 全部展开', hint: '视图', run: () => byId('calmFocusToggle')?.click() },
-    { label: '聚焦任务搜索', hint: '/', run: () => { navigate('home'); const s = byId('taskSearch'); if (s) { s.hidden = false; s.focus(); } } },
-    { label: '切换浅色 / 深色主题', hint: '外观', run: () => byId('themeToggle')?.click() },
-    { label: '查看全部键盘快捷键', hint: '?', run: () => byId('openShortcuts')?.click() }
+  const definitions = [
+    [['切到工作台（专注视图）', 'Open workspace (focus view)'], ['工作台', 'Home'], () => navigate('home')],
+    [['查看日志与效果指标', 'View activity and outcomes'], ['日志', 'Activity'], () => navigate('activity')],
+    [['搜索记忆、规则与经验', 'Search memory, rules and experiences'], ['记忆', 'Memory'], () => navigate('memory')],
+    [['管理连接与授权范围', 'Manage connections and permissions'], ['连接', 'Connections'], () => navigate('sources')],
+    [['设置提醒、免打扰与护栏', 'Notification, quiet-hour and safety settings'], ['设置', 'Settings'], () => navigate('preferences')],
+    [['切换专注视图 / 全部展开', 'Toggle focus view / all sections'], ['视图', 'View'], () => { navigate('home'); byId('calmFocusToggle')?.click(); }],
+    [['聚焦任务搜索', 'Focus task search'], ['搜索', 'Search'], () => { navigate('home'); const search = byId('taskSearch'); if (search) { search.hidden = false; search.focus(); } }],
+    [['切换浅色 / 深色主题', 'Toggle light / dark theme'], ['外观', 'Appearance'], () => byId('themeToggle')?.click()],
+    [['查看全部键盘快捷键', 'Show keyboard shortcuts'], ['快捷键', 'Shortcuts'], () => byId('openShortcuts')?.click()]
   ];
-
-  const input = byId('calmCmdInput');
-  const list = byId('calmCmdList');
-  let activeIndex = 0;
-  let visible = [];
-  const close = () => { mask.hidden = true; };
-  const highlight = idx => {
-    const btns = [...list.querySelectorAll('.calm-cmd-item')];
-    if (!btns.length) return;
-    activeIndex = (idx + btns.length) % btns.length;
-    btns.forEach((b, i) => b.classList.toggle('is-active', i === activeIndex));
+  const input = byId('calmCmdInput'), list = byId('calmCmdList');
+  let activeIndex = 0, visible = [], opener = null;
+  const close = () => { mask.close(); mask.hidden = true; if (opener?.isConnected) opener.focus(); };
+  const highlight = index => {
+    const buttons = [...list.querySelectorAll('[role=option]')];
+    if (!buttons.length) { input.removeAttribute('aria-activedescendant'); return; }
+    activeIndex = (index + buttons.length) % buttons.length;
+    buttons.forEach((button, i) => { button.classList.toggle('is-active', i === activeIndex); button.setAttribute('aria-selected', String(i === activeIndex)); });
+    input.setAttribute('aria-activedescendant', buttons[activeIndex].id);
+    buttons[activeIndex].scrollIntoView({ block: 'nearest' });
   };
-  const render = (q = '') => {
-    list.innerHTML = '';
-    const needle = q.trim().toLowerCase();
-    visible = commands.filter(cmd => !needle || cmd.label.toLowerCase().includes(needle) || cmd.hint.toLowerCase().includes(needle));
-    activeIndex = 0;
-    visible.forEach((cmd, i) => {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'calm-cmd-item' + (i === 0 ? ' is-active' : '');
-      item.innerHTML = `<span>${cmd.label}</span><kbd>${cmd.hint}</kbd>`;
-      item.addEventListener('click', () => { close(); cmd.run(); });
-      list.appendChild(item);
+  const render = (query = '') => {
+    list.replaceChildren(); const needle = query.trim().toLocaleLowerCase();
+    visible = definitions.map(([label, hint, run]) => ({ label: t(...label), hint: t(...hint), run }))
+      .filter(command => !needle || `${command.label} ${command.hint}`.toLocaleLowerCase().includes(needle));
+    visible.forEach((command, i) => {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'calm-cmd-item'; button.id = `calm-command-${i}`;
+      button.setAttribute('role', 'option'); button.tabIndex = -1;
+      const label = document.createElement('span'), hint = document.createElement('kbd'); label.textContent = command.label; hint.textContent = command.hint; button.append(label, hint);
+      button.addEventListener('click', () => { close(); command.run(); }); list.appendChild(button);
     });
+    if (!visible.length) { const empty = document.createElement('div'); empty.setAttribute('role', 'status'); empty.textContent = t('没有匹配的命令', 'No matching commands'); list.appendChild(empty); }
+    highlight(0);
   };
-  const open = () => { mask.hidden = false; input.value = ''; render(''); input.focus(); };
-
+  const localize = () => {
+    mask.setAttribute('aria-label', t('快捷命令', 'Quick commands')); input.setAttribute('aria-label', t('搜索命令', 'Search commands'));
+    input.placeholder = t('输入跳转页面或操作…', 'Find a page or action…'); mask.querySelector('.calm-cmd-close').textContent = t('关闭', 'Close');
+    list.setAttribute('aria-label', t('命令', 'Commands')); if (mask.open) render(input.value);
+  };
+  const open = () => { if (document.querySelector('dialog[open]')) return; opener = document.activeElement; mask.hidden = false; mask.showModal(); input.value = ''; localize(); render(); input.focus(); };
   byId('calmCmdTrigger')?.addEventListener('click', open);
   input.addEventListener('input', () => render(input.value));
   input.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown') { event.preventDefault(); highlight(activeIndex + 1); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); highlight(activeIndex - 1); }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); event.stopPropagation(); highlight(activeIndex + (event.key === 'ArrowDown' ? 1 : -1)); }
     else if (event.key === 'Enter' && visible[activeIndex]) { event.preventDefault(); close(); visible[activeIndex].run(); }
   });
+  mask.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key !== 'Tab') return;
+    const stops = [...mask.querySelectorAll('button:not([tabindex="-1"]):not([disabled]), input:not([disabled])')];
+    const first = stops[0], last = stops.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+  mask.querySelector('.calm-cmd-close').addEventListener('click', close);
+  mask.addEventListener('cancel', event => { event.preventDefault(); close(); });
   mask.addEventListener('click', event => { if (event.target === mask) close(); });
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      if (mask.hidden) open(); else close();
-      return;
+      if (!mask.open && document.querySelector('dialog[open]')) return;
+      event.preventDefault(); if (mask.open) close(); else open();
     }
-    if (event.key === 'Escape' && !mask.hidden) close();
   });
+  onLocale(mask, localize); localize();
 }
 
 function boot() {
   installCalmHome();
-  enhanceAttentionSettings();
+  enhanceAttentionSettings({ t, onLocale });
   installNavGliders();
   installCommandPalette();
+  new MutationObserver(() => {
+    for (const entry of localeListeners) {
+      if (entry.node.isConnected) entry.callback(); else localeListeners.delete(entry);
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

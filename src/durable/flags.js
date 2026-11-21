@@ -5,6 +5,7 @@ import { durableError, json, parse } from './database.js';
  * regression test; turning a flag off is the rollback. */
 export const ACTIVATION_FLAGS = Object.freeze({
   lexicalRecall: true,
+  semanticGate: false,
   standingIntents: true,
   scopedCancellation: true,
   coverageProbes: true,

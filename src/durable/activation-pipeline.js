@@ -221,7 +221,7 @@ export class ActivationPipeline {
     const slaBreached = deadlineMs !== null && deliveredMs !== null && deliveredMs > deadlineMs;
     if (slaBreached) this.metrics.slaBreaches++;
 
-    this.interruptionTimestamps.push(eventMs ?? Date.now());
+    if (Number.isFinite(this.maxInterruptionsPerWindow)) this.interruptionTimestamps.push(eventMs ?? Date.now());
     this.metrics.triggersEmitted++;
     return {
       eventId: event?.id ?? null,

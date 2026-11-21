@@ -1,3 +1,5 @@
+import { DurableSemanticActivation } from './semantic-activation.js';
+import { scheduleStandingIntents } from './standing-scheduler.js';
 import { TransactionMoneyService } from './transaction-money.js';
 import { ConnectorActions } from './connector-actions.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -93,8 +95,10 @@ export class DurableRuntime {
     this.tokenBudget.attachWakeQueue(this.jobs);
     this.bindModelBudget(engine.reasoner);
     this.generateExperience = generateExperience;
+    this.semanticActivation = new DurableSemanticActivation(this);
     this.privacy = new ForgetService(this.database, { jobs: this.jobs, memory: this.memory, store: this.store, experiences: this.experiences,
       onInvalidate: ({ taskIds = [], experienceIds = [] } = {}) => {
+        this.semanticActivation.invalidate();
         this.memory.invalidate(); engine.changed();
         // Only tasks whose last planning context actually selected an affected
         // Experience need to run again. A revocation elsewhere in the workspace
@@ -645,7 +649,7 @@ export class DurableRuntime {
       'task.requires_review': Boolean(task.guidanceReviewRequired), 'task.has_deadline': Boolean(task.request?.deadline?.iso),
       ...(task.request?.subjectEntity ? { 'project.id': task.request.subjectEntity } : {}), ...(task.documentId ? { 'resource.id': task.documentId } : {}) }, { now: this.database.now(), contextVersion: version });
   }
-  activationFor(task) { const version = Number(this.database.get('context_version')); return this.policies.evaluate(this.taskFeatures(task, version), scopeOf(task), version); }
+  activationFor(task) { const version = Number(this.database.get('context_version')); return this.semanticActivation.applyTaskPolicy(task, this.policies.evaluate(this.taskFeatures(task, version), scopeOf(task), version)); }
   activationForEvent(event) {
     const version = Number(this.database.get('context_version')), family = familyOf(event), payload = event.payload || {};
     const features = this.registry.capture({ 'event.provider': event.connectorId, 'event.family': family, 'event.actionable': true,
@@ -674,7 +678,7 @@ export class DurableRuntime {
     const memoryScopes = this.memoryScopesFor(task);
     const memories = prepared ? prepared.memories : this.memoryGuidance(this.memory.search(`${task.subject || ''} ${task.request?.text || ''}`, { scopes: memoryScopes, limit: 8, expectedContextVersion: version }), memoryScopes);
     const experiences = this.experiences.retrieve({ scopes, features, contextVersion: version, purpose, allowedExperienceId });
-    const activation = this.policies.evaluate(features, scopes, version);
+    const activation = this.semanticActivation.applyTaskPolicy(task, this.policies.evaluate(features, scopes, version));
     const arbitration = arbitrateExperiences({ policies: activation.policyIds.map(id => { const policy = this.policies.get(id); return { ...policy, directiveKey: policy.effect.directiveKey || null }; }), experiences });
     const events = this.db.prepare(`SELECT e.id,e.event_json FROM durable_inbox e JOIN task_events a ON a.event_id=e.id
       WHERE a.task_id=? ORDER BY EXISTS(SELECT 1 FROM task_signals s WHERE s.task_id=a.task_id AND s.source_event_id=e.id AND s.status='PENDING' AND s.signal_type='EVIDENCE_CHANGED') DESC, a.associated_at DESC LIMIT 12`).all(task.id);
@@ -820,7 +824,7 @@ export class DurableRuntime {
           if (context.activation.activate) delete state.tasks[current.id].activationHold;
         });
         if (!context.activation.activate) {
-          this.store.mutateIfChanged(state => { const entry = state.tasks[current.id]; entry.activationHold = { policyIds: context.activation.policyIds }; if (entry.kind === 'standing_intent') { entry.reasoning = { status: 'held', at: iso(this.database.now()) }; entry.status = 'waiting_for_information'; } });
+          this.store.mutateIfChanged(state => { const entry = state.tasks[current.id]; entry.activationHold = { policyIds: context.activation.policyIds, semanticGate: context.activation.semanticHold === true }; if (entry.kind === 'standing_intent') { entry.reasoning = { status: 'held', at: iso(this.database.now()) }; entry.status = 'waiting_for_information'; } });
           this.tasks.finish(run, job, 'waiting'); this.engine.changed(); return;
         }
         this.tasks.checkpoint(run, job, { expectedInputVersion: current.inputVersion, contextVersion: context.version,
@@ -901,10 +905,13 @@ export class DurableRuntime {
     const outcome = effectiveTaskRequest(task, this.store.state).text;
     let sources, body, kind = 'source_brief', title = task.subject, evidenceRefs = [], privateContext = null;
     const fence = this.capture(task.id), generation = this.database.get('activation_generation:standingIntents', '0'), modelVersion = this.database.get('model_version', '0');
+    const semanticGeneration = this.database.get('activation_generation:semanticGate', '0');
     const current = () => this.isCurrent(task.id, fence) && this.flags().standingIntents && this.database.get('activation_generation:standingIntents', '0') === generation
+      && this.database.get('activation_generation:semanticGate', '0') === semanticGeneration
       && this.database.get('model_version', '0') === modelVersion && this.intents.get(intent.id)?.status === 'active' && this.intents.get(intent.id)?.version === intent.version && this.activationFor(this.tasks.get(task.id)).activate;
     try {
       const primary = this.sourceForTask(task);
+      if (!current()) throw durableError('PREPARATION_CHANGED', 'Current activation constraints require review before preparing this goal.', 409);
       sources = context.events.filter(event => !event.type.startsWith('document.') || event.type === 'document.modified'
         && this.store.state.documents[event.payload.id]?.available !== false && this.store.state.documents[event.payload.id]?.content === event.payload.content)
         .map(event => ({ event, fields: eventContext(event) })).filter(({ fields }) => fields.subject || fields.body);
@@ -913,7 +920,7 @@ export class DurableRuntime {
       if (this.engine.reasoner.available?.() && typeof this.engine.reasoner.prepareTask === 'function') {
         this.store.mutateIfChanged(state => { const entry = state.tasks[task.id]; delete entry.preparedWork; entry.status = 'investigating'; entry.reasoning = { status: 'running', at: iso(this.database.now()) }; });
         const externalTools = this.engine.externalTools({ taskId: task.id, isCurrent: current }).filter(tool => tool.name !== 'create_work_artifact');
-        privateContext = this.taskModelContext(task.id, { key: `prepare:${task.id}:${task.inputVersion}:c${context.version}:p${task.planningContextRevision || 0}:i${intent.version}:m${modelVersion}`, durableFence: fence },
+        privateContext = this.taskModelContext(task.id, { key: `prepare:${task.id}:${task.inputVersion}:c${context.version}:p${task.planningContextRevision || 0}:i${intent.version}:m${modelVersion}:sg${semanticGeneration}`, durableFence: fence },
           { stage: 'planning', catalogVersion: stableDigest(externalTools.map(({ name, parameters, effect }) => ({ name, parameters, effect }))), extraCurrent: current });
         const result = await this.engine.reasoner.prepareTask({ task: { id: task.id, request: { text: outcome }, primarySourceEventId: primary.eventId, sourceEventIds: sources.map(({ event }) => event.id) },
           externalTools, planningContext: this.planningContext(task.id) }, `prepare:${task.id}:${task.inputVersion}:m${modelVersion}:job:${this.current().job.id}:a${this.current().job.attempts}`, privateContext || this.modelAccountingContext({ taskId: task.id }));
@@ -924,9 +931,9 @@ export class DurableRuntime {
           if (privateContext && this.modelCommits.hasInvocation(privateContext)) this.modelCommits.reject(privateContext, 'invalid_preparation_final');
           throw durableError('INVALID_PREPARATION', 'The draft needs bounded text and quotations from the actual task sources.', 400);
         }
-        if (!this.contextReady(task.id)) throw durableError('CONTEXT_READ_REQUIRED', 'Read deferred task context before preparing the draft.', 409);
         body = result.body; title = result.title; evidenceRefs = result.evidenceRefs; kind = 'draft';
       }
+      if (!this.contextReady(task.id)) throw durableError('CONTEXT_READ_REQUIRED', 'Read deferred task context and resolve instruction conflicts before preparing the draft.', 409);
     } catch (error) {
       if (this.isCurrent(task.id, fence)) this.store.mutateIfChanged(state => { const entry = state.tasks[task.id]; entry.reasoning = { status: 'failed', detail: String(error.message).slice(0, 500), at: iso(this.database.now()) }; entry.status = 'waiting_for_information'; entry.reason = 'Preparation failed. Retry or revise the goal.'; delete entry.preparedWork; });
       throw error;
@@ -946,7 +953,7 @@ export class DurableRuntime {
       : mutation => this.store.mutate(mutation, { afterSync: persistArtifact });
     commit(state => {
       const current = state.tasks[task.id];
-      current.preparedWork = { id, kind, title, body, evidenceRefs, inputVersion: task.inputVersion, contextVersion: context.version, modelVersion, sourceEventIds: sources.map(({ event }) => event.id), requiresReview: true };
+      current.preparedWork = { id, kind, title, body, evidenceRefs, semanticVersion: Number(semanticGeneration), inputVersion: task.inputVersion, contextVersion: context.version, modelVersion, sourceEventIds: sources.map(({ event }) => event.id), requiresReview: true };
       current.reasoning = { status: 'ok', at: iso(this.database.now()) };
       current.status = 'ready_for_approval';
       current.reason = kind === 'draft' ? 'A draft is ready for review against your goal.' : 'A source brief is ready for review against your goal.';
@@ -976,7 +983,8 @@ export class DurableRuntime {
       const intent = task?.standingIntentId && this.intents.get(task.standingIntentId);
       const work = task?.preparedWork, artifact = work && this.db.prepare('SELECT * FROM artifacts WHERE id=? AND task_id=?').get(work.id, taskId);
       if (!task || task.control?.paused || task.privacyInvalidated || task.action || task.status !== 'ready_for_approval' || task.dirty || task.inputVersion !== task.processedInputVersion || !this.activationFor(task).activate
-        || this.tasks.hasPendingSemantic(taskId) || !intent || intent.status !== 'active' || intent.version !== task.intentVersion
+        || Number(work?.semanticVersion || 0) !== Number(this.database.get('activation_generation:semanticGate', '0'))
+        || task.contextReadRequired || this.tasks.hasPendingSemantic(taskId) || !intent || intent.status !== 'active' || intent.version !== task.intentVersion
         || typeof reviewToken !== 'string' || preparedWorkReviewToken(task) !== reviewToken || work.contextVersion !== Number(this.database.get('context_version')) || work.modelVersion !== this.database.get('model_version', '0')
         || !artifact || artifact.stale || artifact.latest_digest !== effectDigest(work.body)) throw durableError('REVIEW_CHANGED', 'The prepared work changed. Review its current version first.', 409);
       this.sourceForTask(task);
@@ -1269,32 +1277,7 @@ export class DurableRuntime {
       return quotes.some(quote => haystack.includes(quote));
     }).map(row => row.id);
   }
-  scheduleStandingIntents(event) {
-    if (!this.flags().standingIntents || !event || event.type === 'timer.due' || ['AUTOMATION', 'AGENT_SELF'].includes(event.meta?.originClass)
-      || event.type === 'email.received' && isAutomatedSender(event.payload?.from) || this.privacy.permissionRevoked(event.connectorId) || !this.activationForEvent(event).activate) return;
-    const hits = this.intents.prefilterHits(event, { limit: Infinity });
-    if (!this.intents.globalBudgetOpen()) {
-      const availableAt = this.intents.nextGlobalBudgetAt();
-      const recorded = this.db.prepare("SELECT 1 FROM activation_decisions WHERE stage='standing_intent' AND event_a=? AND evaluator_version=? AND outcome='DEFERRED' AND reason_code='global_budget_exhausted' LIMIT 1");
-      for (const intent of hits) {
-        const payload = { intentId: intent.id, eventId: event.id, intentVersion: intent.version, activationVersion: Number(this.database.get('activation_generation:standingIntents', '0')), privacyEpoch: Number(this.database.get('privacy_epoch')) };
-        if (!recorded.get(event.id, intent.id)) this.intents.record(intent.id, event.id, 'DEFERRED', 'global_budget_exhausted');
-        this.jobs.enqueue({ type: 'standing_intent_match', key: `intent-deferred:${intent.id}:${event.id}:v${intent.version}`, availableAt, payload });
-      }
-      return;
-    }
-    hits.forEach((intent, index) => {
-      const payload = { intentId: intent.id, eventId: event.id, intentVersion: intent.version, activationVersion: Number(this.database.get('activation_generation:standingIntents', '0')), privacyEpoch: Number(this.database.get('privacy_epoch')) };
-      if (index < 3) {
-        const job = this.jobs.enqueue({ type: 'standing_intent_match', key: `intent:${intent.id}:${event.id}:v${intent.version}`, payload });
-        this.database.lineage('event', event.id, 'job', job.id);
-        this.database.lineage('standing_intent', intent.id, 'job', job.id);
-        return;
-      }
-      this.intents.record(intent.id, event.id, 'DEFERRED', 'prefilter_cap');
-      this.jobs.enqueue({ type: 'standing_intent_match', key: `intent-deferred:${intent.id}:${event.id}:v${intent.version}`, availableAt: iso(this.database.now() + Math.min(intent.budget.windowMs, 3600000)), payload });
-    });
-  }
+  scheduleStandingIntents(event) { return scheduleStandingIntents(this, event); }
   #deferStandingIntent(job, intent, eventId, { intentBudgetOpen, globalBudgetOpen }) {
     // Wait for both ceilings: the intent's own window and the shared window.
     const availableAt = [intentBudgetOpen ? null : this.intents.nextBudgetAt(intent), globalBudgetOpen ? null : this.intents.nextGlobalBudgetAt()].filter(Boolean).sort().pop();
@@ -1309,7 +1292,9 @@ export class DurableRuntime {
   }
   async runStandingIntent(job) {
     const { intentId, eventId, intentVersion, privacyEpoch } = job.payload;
-    const activationCurrent = () => this.flags().standingIntents && Number(job.payload.activationVersion || 0) === Number(this.database.get('activation_generation:standingIntents', '0'));
+    const activationCurrent = () => this.flags().standingIntents && Number(job.payload.activationVersion || 0) === Number(this.database.get('activation_generation:standingIntents', '0'))
+      && Number(job.payload.semanticVersion || 0) === Number(this.database.get('activation_generation:semanticGate', '0'))
+      && this.semanticActivation.allows(eventId);
     if (!activationCurrent()) return;
     if (privacyEpoch !== Number(this.database.get('privacy_epoch')) || this.privacy.forgotten('event', eventId)) return;
     const intent = this.intents.get(intentId);
@@ -1346,7 +1331,7 @@ export class DurableRuntime {
           && !this.privacy.permissionRevoked(event.connectorId) && stableDigest((source || event).payload) === sourceVersion;
       };
       privateContext = this.activationModelContext(job, { key: `standing:${intentId}:v${intentVersion}:${eventId}`,
-        input: { ...input, intentVersion, activationVersion: job.payload.activationVersion || 0 }, memoryContext, eventIds: [eventId], extraCurrent: intentCurrent });
+        input: { ...input, intentVersion, activationVersion: job.payload.activationVersion || 0, semanticVersion: job.payload.semanticVersion || 0 }, memoryContext, eventIds: [eventId], extraCurrent: intentCurrent });
       if (privateContext) {
         // Keep semantic ownership separate from RPC admission: a cached final
         // or completed session can be recovered without spending another slot.
@@ -1742,6 +1727,7 @@ export class DurableRuntime {
     if (!this.planningContextCurrent(taskId)) return false;
     const scope = this.current(), manifest = this.contextManifest(taskId);
     if (!manifest) return !this.tasks.get(taskId)?.contextReadRequired;
+    if (manifest.conflicts?.length) return false;
     return manifest.deferred.every(({ id }) => {
       const item = scope.context.memories.find(item => item.id === id) || scope.context.experiences.find(item => item.id === id);
       return item && (scope.contextReadOffsets?.get(id) || 0) >= (item.content ?? item.instruction_text).length;
@@ -2686,5 +2672,5 @@ export class DurableRuntime {
     if (kind === 'arbitration_shadow') return this.replay.shadowArbitration(body.cases, input => arbitrateExperiences(input && typeof input === 'object' && !Array.isArray(input) ? input : {}));
     throw durableError('INVALID_REPLAY', 'Replay kind must be retrieval or arbitration_shadow.', 400);
   }
-  async close() { this.closed = true; clearInterval(this.timer); await this.whenIdle(); await Promise.all([this.inboxWorker.close(), this.worker.close(), this.effectsWorker.close(), this.reconcileWorker.close(), this.learningWorker.close(), this.privacyWorker.close()]); }
+  async close() { this.semanticActivation.invalidate(); this.closed = true; clearInterval(this.timer); await this.whenIdle(); await Promise.all([this.inboxWorker.close(), this.worker.close(), this.effectsWorker.close(), this.reconcileWorker.close(), this.learningWorker.close(), this.privacyWorker.close()]); }
 }

@@ -1,3 +1,5 @@
+import { plainObject, normalizeUsage } from './token-usage.js';
+export { normalizeUsage } from './token-usage.js';
 import { randomUUID } from 'node:crypto';
 import { durableError } from './durable/database.js';
 import { MODEL_PROTOCOLS, isModelProtocol } from './model-protocol.js';
@@ -128,11 +130,6 @@ const invalid = message => durableError('INVALID_TOKEN_ACCOUNTING', message, 400
 const conflict = message => durableError('TOKEN_ACCOUNTING_CONFLICT', message, 409);
 const stale = (message, now, code = 'TOKEN_ACCOUNTING_STALE') => Object.assign(durableError(code, message, 503), { definitiveNoEffect: true, retryAt: new Date(Number(now) + 1).toISOString() });
 
-function plainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
@@ -220,62 +217,6 @@ function estimateInput(payload) {
     throw invalid('payload must have a non-empty JSON UTF-8 encoding.');
   }
   return bytes;
-}
-
-const tokenCount = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
-
-function optionalToken(usage, field) {
-  if (!Object.hasOwn(usage, field) || usage[field] === undefined) return 0;
-  return tokenCount(usage[field]);
-}
-
-function optionalCached(usage, detailsField) {
-  const details = Object.hasOwn(usage, detailsField) ? usage[detailsField] : undefined;
-  // Some OpenAI-compatible servers send null for empty details.
-  if (details !== undefined && details !== null) {
-    if (!plainObject(details)) return null;
-    if (Object.hasOwn(details, 'cached_tokens') && details.cached_tokens !== undefined) {
-      const nested = tokenCount(details.cached_tokens);
-      if (nested === null || nested > 0) return nested;
-    }
-  }
-  if (Object.hasOwn(usage, 'prompt_cache_hit_tokens') && usage.prompt_cache_hit_tokens !== undefined && usage.prompt_cache_hit_tokens !== null) {
-    return tokenCount(usage.prompt_cache_hit_tokens);
-  }
-  return 0;
-}
-
-function extractUsage(protocol, body) {
-  if (!plainObject(body) || !Object.hasOwn(body, 'usage')) return null;
-  const usage = body.usage;
-  if (!plainObject(usage)) return null;
-  if (protocol === 'messages') {
-    if (!Object.hasOwn(usage, 'input_tokens') || !Object.hasOwn(usage, 'output_tokens')) return null;
-    const input = tokenCount(usage.input_tokens);
-    const output = tokenCount(usage.output_tokens);
-    const cacheRead = optionalToken(usage, 'cache_read_input_tokens');
-    const cacheWrite = optionalToken(usage, 'cache_creation_input_tokens');
-    if (input === null || output === null || cacheRead === null || cacheWrite === null) return null;
-    return { input, output, cacheRead, cacheWrite };
-  }
-  const inputField = protocol === 'responses' ? 'input_tokens' : 'prompt_tokens';
-  const outputField = protocol === 'responses' ? 'output_tokens' : 'completion_tokens';
-  const detailsField = protocol === 'responses' ? 'input_tokens_details' : 'prompt_tokens_details';
-  if (!Object.hasOwn(usage, inputField) || !Object.hasOwn(usage, outputField)) return null;
-  const rawInput = tokenCount(usage[inputField]);
-  const output = tokenCount(usage[outputField]);
-  const cacheRead = optionalCached(usage, detailsField);
-  if (rawInput === null || output === null || cacheRead === null) return null;
-  if (cacheRead > rawInput) return null;
-  return { input: rawInput - cacheRead, output, cacheRead, cacheWrite: 0 };
-}
-
-export function normalizeUsage(protocol, body) {
-  try {
-    return extractUsage(protocol, body);
-  } catch {
-    return null;
-  }
 }
 
 const sameUsage = (left, right) => left != null && right != null

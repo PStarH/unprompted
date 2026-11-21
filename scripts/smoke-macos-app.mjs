@@ -15,6 +15,11 @@ const contents = path.join(appPath, 'Contents');
 const resources = path.join(contents, 'Resources');
 const appRoot = path.join(resources, 'app');
 const nodePath = path.join(resources, 'runtime', 'node');
+for (const name of ['REGRANT_NOTES.md', 'ACTIVATION_AUDIT_NOTES.md']) {
+  const shipped = path.join(appRoot, 'docs', name);
+  assert.ok(fs.statSync(shipped).size > 0, `${name} is shipped for offline release/regrant review`);
+  assert.equal(sha256(shipped), sha256(path.join(ROOT, 'docs', name)), `${name} matches this exact source tree`);
+}
 const verificationPath = path.join(resources, 'runtime', 'verification.json');
 
 function sha256(filename) {

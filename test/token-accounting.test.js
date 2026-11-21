@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DurableDatabase } from '../src/durable/database.js';
 import { TokenBudgetService } from '../src/durable/token-budget.js';
+import { knownUsageCost, normalizePriceProfile } from '../src/model-pricing.js';
 import { TokenRequestAccounting } from '../src/token-accounting.js';
 
 /**
@@ -1207,3 +1208,29 @@ test('two adapters racing for the last quota cannot both reserve', { timeout: 60
   assert.equal(described.workspace.pending, winners[0].reserved.total);
   assert.ok(described.workspace.used <= 3000);
 });
+
+for (const protocol of ['chat-completions', 'responses']) {
+  test(`${protocol}: explicit cached zero wins over conflicting alias without understating fees`, t => {
+    const { budget, accounting } = memoryFixture(t);
+    const { attempt } = preparedAndDispatched(accounting, { protocol, payload: payloadFor(protocol) });
+    const usage = protocol === 'responses'
+      ? { input_tokens: 10, output_tokens: 1, input_tokens_details: { cached_tokens: 0 }, prompt_cache_hit_tokens: 8 }
+      : { prompt_tokens: 10, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 0 }, prompt_cache_hit_tokens: 8 };
+    const result = accounting.settleResponse(attempt, { protocol, body: { usage } });
+    assert.deepEqual(result.actual, { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, total: 11 });
+    assert.equal(budget.describe().workspace.settled, 11, 'token total was never the defect; attribution was');
+    const profile = { providerId: 'test', protocol, model: 'test', currency: 'USD', revision: 1,
+      rates: { input: 1000000, output: 1000000, cacheRead: 0, cacheWrite: 1000000 } };
+    assert.equal(knownUsageCost(normalizePriceProfile(profile), result.actual).amountMicro, 11, 'uncached input must not receive a cache discount');
+  });
+}
+for (const details of [undefined, null, {}]) {
+  test(`chat cache alias remains supported when nested cached_tokens is absent: ${JSON.stringify(details)}`, t => {
+    const { accounting } = memoryFixture(t);
+    const { attempt } = preparedAndDispatched(accounting, { protocol: 'chat-completions', payload: chatPayload() });
+    const result = accounting.settleResponse(attempt, { protocol: 'chat-completions', body: {
+      usage: { prompt_tokens: 10, completion_tokens: 1, prompt_tokens_details: details, prompt_cache_hit_tokens: 8 }
+    } });
+    assert.deepEqual(result.actual, { input: 2, output: 1, cacheRead: 8, cacheWrite: 0, total: 11 });
+  });
+}
