@@ -68,19 +68,20 @@ test('ConstraintLedger enforces precedence (cancel > retract > hold), effectiveA
 
   ledger.record({ id: 'c-hold', entityKey: 'batch-4', effect: 'hold', ruleText: 'Hold', effectiveAt: '2026-10-05T00:00:00Z', expiresAt: '2026-10-20T00:00:00Z' });
   ledger.record({ id: 'c-retract', entityKey: 'batch-4', effect: 'retract', ruleText: 'Retract', effectiveAt: '2026-10-05T00:00:00Z' });
-  ledger.record({ id: 'c-cancel', entityKey: 'batch-4', effect: 'cancel', ruleText: 'Cancel', effectiveAt: '2026-10-10T00:00:00Z' });
+  ledger.record({ id: 'c-cancel', entityKey: 'batch-4', effect: 'cancel', ruleText: 'Cancel', effectiveAt: '2026-10-10T00:00:00Z' }, {principal:'test-owner'});
 
   // Before effectiveAt of c-cancel, c-retract wins over c-hold
   assert.equal(ledger.blockingConstraint({ entityKey: 'batch-4', at: '2026-10-08T00:00:00Z' })?.id, 'c-retract');
   // After effectiveAt of c-cancel, c-cancel wins over c-retract
   assert.equal(ledger.blockingConstraint({ entityKey: 'batch-4', at: '2026-10-12T00:00:00Z' })?.id, 'c-cancel');
-  assert.equal(ledger.supersede('c-cancel', 'ev-undo'), true);
+  assert.equal(ledger.supersede('c-cancel', 'ev-undo', {principal:'test-owner'}), true);
   assert.equal(ledger.blockingConstraint({ entityKey: 'batch-4', at: '2026-10-12T00:00:00Z' })?.id, 'c-retract');
 });
 
 test('ActivationPipeline protects non-rule retractions, ID-less blockers, exception retries, IANA quietHours, and export/import state', () => {
   const pipeline = new ActivationPipeline({
     maxInterruptionsPerWindow: 1,
+    now:()=>Date.parse('2026-10-12T14:30:00Z'),
     attentionWindowMs: 60_000,
     quietHours: { startHour: 22, endHour: 7, timeZone: 'Asia/Tokyo' }
   });

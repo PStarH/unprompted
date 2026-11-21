@@ -1,4 +1,5 @@
 import { ActivationGate, parseEpochMs } from './activation-gate.js';
+import { analyzeActivationText } from './activation-text.js';
 import { ConstraintLedger, extractConstraintFromEvent } from './constraint-ledger.js';
 
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
@@ -27,14 +28,17 @@ export class ActivationPipeline {
     maxTrackedObjects = 5000,
     quietHours = null,
     maxInterruptionsPerWindow = Infinity,
-    attentionWindowMs = 3_600_000
+    attentionWindowMs = 3_600_000,
+    attentionHistoryCap = 10000, now = ()=>Date.now(), trustedUrgency = ()=>false, authorityForEvent = ()=>({})
   } = {}) {
     this.gate = new ActivationGate({ coalesceWindowMs, maxTrackedObjects });
-    this.ledger = new ConstraintLedger();
+    this.ledger = new ConstraintLedger({maxConstraints:maxTrackedObjects});
+    this.now=now;this.trustedUrgency=trustedUrgency;this.authorityForEvent=authorityForEvent;
+    this.attentionHistoryCap=Math.max(1,Math.min(10000,Number(attentionHistoryCap)||10000));
     this.quietHours = validateQuietHours(quietHours);
     this.maxInterruptionsPerWindow = validateMaxInterruptions(maxInterruptionsPerWindow);
     this.attentionWindowMs = Math.max(1000, Number(attentionWindowMs) || 3_600_000);
-    this.interruptionTimestamps = [];
+    this.interruptionTimestamps = [];this.lastAttentionAt=null;this.rollbackHoldUntil=0;
     this.metrics = {
       eventsProcessed: 0,
       silentDrops: 0,
@@ -55,6 +59,19 @@ export class ActivationPipeline {
   process(event, { archiveLookup = null, decide = null } = {}) {
     this.metrics.eventsProcessed++;
     const gateResult = this.gate.evaluate(event, { commit: false });
+    this.#cleanAttention(this.now());
+    this.ledger.prune(this.now());
+    if(gateResult.decision==='flush_required') {
+      const flushedBefore=this.flushPending(gateResult.flushAt,{archiveLookup,decide});
+      const result=this.process(event,{archiveLookup,decide});this.metrics.eventsProcessed--;
+      return {...result,flushedBefore};
+    }
+    if(gateResult.decision==='review') {
+      const restriction=extractConstraintFromEvent(event);
+      if(restriction && BLOCKING_EFFECTS.has(restriction.effect))this.ledger.record(restriction,this.authorityForEvent(event));
+      else this.ledger.record({id:`review:${event?.id}`,entityKey:event?.entityKey,objectId:event?.objectId,effect:'hold',sourceEventId:event?.id,requiredRecords:[]});
+      return {eventId:event?.id,action:'review',reason:gateResult.reason,wokeModel:false,rereadRecords:[],missingRecordIds:[]};
+    }
     if (gateResult.reason === 'stale_reordered_version') this.metrics.staleDrops++;
 
     if (gateResult.decision === 'coalesced') {
@@ -85,23 +102,24 @@ export class ActivationPipeline {
       };
     }
 
-    return this.#evaluateWokenEvent(event, gateResult, { archiveLookup, decide });
+    const output=this.#evaluateWokenEvent(event, gateResult, { archiveLookup, decide });
+    return {...output,supersededPending:gateResult.supersededPending||null};
   }
 
   flushPending(nowMs, { archiveLookup = null, decide = null } = {}) {
-    const flushed = this.gate.flush(nowMs);
+    const flushed = this.gate.flush(nowMs,{commit:false});
     const outputs = [];
     for (const item of flushed) {
-      this.metrics.flushedEvents++;
       const syntheticGate = {
         decision: 'wake',
         reason: 'microbatch_flushed',
         wakeModel: true,
         urgent: item.signals.includes('retract_or_cancel'),
         signals: item.signals,
-        commit: () => {}
+        commit: item.commit
       };
       outputs.push(this.#evaluateWokenEvent(item.event, syntheticGate, { archiveLookup, decide }));
+      this.metrics.flushedEvents++;
     }
     return outputs;
   }
@@ -111,7 +129,7 @@ export class ActivationPipeline {
     const extracted = extractConstraintFromEvent(event);
     const isPureBlockingOrRule = Boolean(extracted) && (BLOCKING_EFFECTS.has(extracted.effect) || extracted.effect === 'notify_on_shift' || event.isRuleDefinition === true);
     if (extracted && isPureBlockingOrRule) {
-      this.ledger.record(extracted);
+      this.ledger.record(extracted,this.authorityForEvent(event));
       this.metrics.constraintsRecorded++;
       gateResult.commit();
       return {
@@ -125,11 +143,10 @@ export class ActivationPipeline {
       };
     }
 
-    const eventMs = parseEpochMs(event?.at ?? event?.providerAt ?? event?.provider_at);
     const scope = {
       entityKey: event?.entityKey ?? event?.subjectEntity ?? event?.objectId ?? event?.object ?? '',
       objectId: event?.targetObjectId ?? event?.objectId ?? event?.object ?? '',
-      at: eventMs
+      at: this.now()
     };
 
     const blocker = this.ledger.blockingConstraint(scope);
@@ -151,7 +168,7 @@ export class ActivationPipeline {
     const activeConstraints = this.ledger.query(scope);
     const rereadRecords = [];
     const missingRecordIds = [];
-    const loadedIds = new Set(Array.isArray(event?.loadedRecordIds) ? event.loadedRecordIds : []);
+    const loadedIds = new Set(); // Only actual archive reads attest completeness, never payload claims.
     if (typeof archiveLookup === 'function') {
       const requested = [];
       for (const c of activeConstraints) {
@@ -173,8 +190,11 @@ export class ActivationPipeline {
       }
     }
 
+    if(typeof archiveLookup!=='function')missingRecordIds.push(...new Set(activeConstraints.flatMap(c=>c.requiredRecords)));
+    if(missingRecordIds.length){gateResult.commit();return {eventId:event?.id,action:'review',reason:'required_record_unavailable',wokeModel:false,rereadRecords,missingRecordIds};}
+
     const decision = typeof decide === 'function'
-      ? decide({ event, signals: gateResult.signals, constraints: activeConstraints, rereadRecords, missingRecordIds })
+      ? decide({ event:{...event,text:analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '').fresh}, signals: gateResult.signals, constraints: activeConstraints, rereadRecords, missingRecordIds })
       : {
           trigger: !gateResult.signals.includes('retract_or_cancel') &&
             (activeConstraints.some(c => c.effect === 'notify_on_shift') || gateResult.signals.includes('confirm_or_approve')),
@@ -199,8 +219,9 @@ export class ActivationPipeline {
       };
     }
 
-    if (!decision.urgent) {
-      const attentionReason = this.#attentionSuppressionReason(eventMs);
+    const interruptionAt=this.now();this.#cleanAttention(interruptionAt);
+    if (!(decision.urgent && this.trustedUrgency(event)===true)) {
+      const attentionReason = this.#attentionSuppressionReason();
       if (attentionReason) {
         if (attentionReason === 'quiet_hours_deferred') this.metrics.suppressedByQuietHours++;
         else this.metrics.suppressedByAttention++;
@@ -221,7 +242,8 @@ export class ActivationPipeline {
     const slaBreached = deadlineMs !== null && deliveredMs !== null && deliveredMs > deadlineMs;
     if (slaBreached) this.metrics.slaBreaches++;
 
-    if (Number.isFinite(this.maxInterruptionsPerWindow)) this.interruptionTimestamps.push(eventMs ?? Date.now());
+    if (Number.isFinite(this.maxInterruptionsPerWindow)) this.interruptionTimestamps.push(interruptionAt);
+    if(this.interruptionTimestamps.length>this.attentionHistoryCap)this.interruptionTimestamps.splice(0,this.interruptionTimestamps.length-this.attentionHistoryCap);
     this.metrics.triggersEmitted++;
     return {
       eventId: event?.id ?? null,
@@ -238,7 +260,7 @@ export class ActivationPipeline {
 
   exportState() {
     return {
-      version: 1,
+      version: 2, lastAttentionAt:this.lastAttentionAt,rollbackHoldUntil:this.rollbackHoldUntil,
       gate: this.gate.exportState(),
       ledger: this.ledger.exportState(),
       interruptionTimestamps: [...this.interruptionTimestamps],
@@ -246,18 +268,26 @@ export class ActivationPipeline {
     };
   }
 
-  importState(snapshot) {
+  importState(snapshot, {trusted=false,authorityForRecord=null}={}) {
     if (!snapshot || typeof snapshot !== 'object') return;
     if (snapshot.gate) this.gate.importState(snapshot.gate);
-    if (snapshot.ledger) this.ledger.importState(snapshot.ledger);
-    if (Array.isArray(snapshot.interruptionTimestamps)) this.interruptionTimestamps = [...snapshot.interruptionTimestamps];
+    if (snapshot.ledger) this.ledger.importState(snapshot.ledger,{trusted,authorityForRecord});
+    if (Array.isArray(snapshot.interruptionTimestamps)) this.interruptionTimestamps = snapshot.interruptionTimestamps.filter(Number.isFinite).slice(-this.attentionHistoryCap);
+    if(!trusted)this.ledger.capacityHold=true;
+    this.lastAttentionAt=Number(snapshot.lastAttentionAt)||null;this.rollbackHoldUntil=Number(snapshot.rollbackHoldUntil)||0;
+    this.#cleanAttention(this.now());
     if (snapshot.metrics && typeof snapshot.metrics === 'object') Object.assign(this.metrics, snapshot.metrics);
   }
 
-  #attentionSuppressionReason(eventMs) {
-    const now = eventMs ?? Date.now();
-    this.interruptionTimestamps = this.interruptionTimestamps.filter(ts => now - ts < this.attentionWindowMs);
-    if (this.interruptionTimestamps.length >= this.maxInterruptionsPerWindow) return 'attention_budget_exhausted';
+  #cleanAttention(now) {
+    if(this.lastAttentionAt!==null && now<this.lastAttentionAt)this.rollbackHoldUntil=now+this.attentionWindowMs;
+    this.lastAttentionAt=now;
+    this.interruptionTimestamps=this.interruptionTimestamps.filter(ts=>Number.isFinite(ts) && ts<=now && now-ts<this.attentionWindowMs).slice(-this.attentionHistoryCap);
+  }
+  #attentionSuppressionReason() {
+    const now = this.now();
+    this.#cleanAttention(now);
+    if (now<this.rollbackHoldUntil || this.interruptionTimestamps.length >= Math.min(this.maxInterruptionsPerWindow,this.attentionHistoryCap)) return 'attention_budget_exhausted';
     if (!this.quietHours || this.quietHours.startHour === this.quietHours.endHour) return null;
     const hourStr = new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',

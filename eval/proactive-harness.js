@@ -152,7 +152,9 @@ function replayFrozenCorpusSlice(maxLines = 400) {
 
 export function runProactiveHarness() {
   const { archive, events } = buildProactiveStream();
+  let hostNow=Date.parse('2026-10-26T10:00:00Z');
   const pipeline = new ActivationPipeline({
+    now:()=>hostNow,
     coalesceWindowMs: 45_000,
     quietHours: { startHour: 22, endHour: 7, timeZone: 'UTC' },
     maxInterruptionsPerWindow: 3,
@@ -167,6 +169,8 @@ export function runProactiveHarness() {
   const failures = [];
 
   for (const ev of events) {
+    // Controlled arrival clock is independent of historical provider dates.
+    if(ev.id==='ev-quiet-hour')hostNow=Date.parse('2026-10-26T23:30:00Z');
     const out = pipeline.process(ev, { archiveLookup });
     if (ev.expectedAction === 'silent') {
       silentTotal++;
@@ -190,6 +194,7 @@ export function runProactiveHarness() {
   }
 
   // Verify coalesced burst flushes cleanly after coalesceWindowMs
+  hostNow=Date.parse('2026-10-27T10:02:00Z');
   const flushed = pipeline.flushPending('2026-10-12T10:02:00Z', { archiveLookup });
   if (flushed.length !== 1 || flushed[0].eventId !== 'ev-burst-2' || flushed[0].action !== 'trigger') {
     failures.push(`microbatch_flush_failed: expected ev-burst-2 trigger, got ${JSON.stringify(flushed)}`);

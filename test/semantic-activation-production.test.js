@@ -289,3 +289,11 @@ test('a late unevaluated standing rule fences an already prepared draft at accep
   assert.equal(env.runtime.activationFor(env.runtime.tasks.get(task.id)).semanticHold, true);
   assert.throws(() => env.runtime.acceptPreparedWork(task.id, { reviewToken: token }), { code: 'REVIEW_CHANGED' });
 });
+
+test('production ignores folded quoted historical cancellation but honors a fresh Unicode cancellation',async t=>{
+ const env=open(t);ingest(env,doc(env,'ready-unicode','Delivery confirmed for 2026-12-01.',{projectId:'cedar'}));
+ env.runtime.suspended=false;env.runtime.kick();await env.settle();const task=Object.values(env.store.state.tasks).find(task=>task.kind==='standing_intent');assert.ok(task.preparedWork);
+ env.runtime.suspended=true;env.advance(1000);ingest(env,mail(env,'quoted-history','No action expected.\nOn Tue Bob <bob@example.test>\nwrote:\nCancel delivery.',{projectId:'cedar'}));assert.notEqual(env.runtime.activationFor(env.runtime.tasks.get(task.id)).semanticHold,true);
+ env.advance(1000);ingest(env,mail(env,'fresh-unicode','C\u200bancel delivery.',{projectId:'cedar',senderRole:'owner'}));assert.equal(env.runtime.activationFor(env.runtime.tasks.get(task.id)).semanticHold,true);
+ assert.throws(()=>env.runtime.acceptPreparedWork(task.id,{reviewToken:preparedWorkReviewToken(task)}),{code:'REVIEW_CHANGED'});
+});

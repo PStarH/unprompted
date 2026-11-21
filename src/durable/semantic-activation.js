@@ -14,7 +14,7 @@ const RESULT_CAP = 5000;
 export class DurableSemanticActivation {
   constructor(runtime) { this.runtime = runtime; this.invalidate(); }
   invalidate() {
-    this.pipeline = new ActivationPipeline({ coalesceWindowMs: 0 });
+    this.pipeline = new ActivationPipeline({ coalesceWindowMs: 0, now:()=>this.runtime.database.now() });
     this.results = new Map();
     this.cursor = 0;
     this.epoch = null;

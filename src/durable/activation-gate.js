@@ -1,3 +1,4 @@
+import { canonicalActivationText, analyzeActivationText } from './activation-text.js';
 import crypto from 'node:crypto';
 
 const CJK_SCRIPT_RE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u;
@@ -10,7 +11,7 @@ const SEMANTIC_SIGNAL_PATTERNS = Object.freeze([
 ]);
 
 function normalizeForHash(text) {
-  return String(text || '').trim().replace(/\s+/g, ' ');
+  return canonicalActivationText(text);
 }
 
 function hashText(text) {
@@ -62,7 +63,7 @@ export function parseEpochMs(value) {
 const NEGATED_CANCEL_RE = /(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu;
 
 export function extractSemanticSignals(text) {
-  const input = String(text || '');
+  const input = analyzeActivationText(text).fresh;
   const scrubbed = input.replace(new RegExp(NEGATED_CANCEL_RE.source, 'giu'), ' ');
   const signals = [];
   for (const [name, re] of SEMANTIC_SIGNAL_PATTERNS) {
@@ -101,14 +102,15 @@ export function isCosmeticOrTypoEdit(previousText, nextText) {
 export class ActivationGate {
   constructor({ coalesceWindowMs = 0, maxTrackedObjects = 5000 } = {}) {
     this.coalesceWindowMs = Math.max(0, Number(coalesceWindowMs) || 0);
-    this.maxTrackedObjects = Math.max(100, Number(maxTrackedObjects) || 5000);
+    this.maxTrackedObjects = Math.max(100, Math.min(5000, Number(maxTrackedObjects) || 5000));
     this.watermarks = new Map();
+    this.noiseWatermarks = new Map();
     this.seenEventIds = new Set();
     this.pendingByObject = new Map();
-    this.stats = { evaluated: 0, droppedDuplicate: 0, droppedStale: 0, droppedCosmetic: 0, coalesced: 0, flushed: 0, wakes: 0 };
+    this.stats = { evaluated: 0, droppedDuplicate: 0, droppedStale: 0, droppedCosmetic: 0, coalesced: 0, flushed: 0, wakes: 0, supersededPending: 0, capacityReviews: 0 };
   }
 
-  evaluate(event, { commit = true } = {}) {
+  evaluate(event, { commit = true, forceWake = false } = {}) {
     this.stats.evaluated++;
     const eventId = event?.id !== undefined && event?.id !== null ? String(event.id) : '';
     if (eventId && this.seenEventIds.has(eventId)) {
@@ -120,9 +122,11 @@ export class ActivationGate {
     const objectKey = rawObjectId !== '' ? `${event?.source || 'unknown'}:${rawObjectId}` : null;
     const version = parseVersion(event?.version);
     const providerMs = parseEpochMs(event?.providerAt ?? event?.provider_at ?? event?.at);
-    const text = String(event?.text ?? event?.body ?? event?.content ?? '');
+    const analysis = analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '');
+    const text = analysis.fresh;
+    if (analysis.ambiguous) return {decision:'review',reason:analysis.reason,wakeModel:false,signals:[],commit:()=>{}};
     const textHash = hashText(text);
-    const prev = objectKey ? this.watermarks.get(objectKey) : undefined;
+    const prev = objectKey ? (this.watermarks.get(objectKey) || this.noiseWatermarks.get(objectKey)) : undefined;
 
     if (prev) {
       const versionStale = version !== null && prev.version !== null && version < prev.version;
@@ -139,9 +143,9 @@ export class ActivationGate {
         this.stats.droppedDuplicate++;
         return { decision: 'silent', reason: 'identical_content_hash', wakeModel: false, signals: [], commit: commitSilent };
       }
-      if (isCosmeticOrTypoEdit(prev.text, text)) {
+      if (!prev.textOverflow && isCosmeticOrTypoEdit(prev.text, text)) {
         const commitCosmetic = () => {
-          this.#setWatermark(objectKey, { version: version ?? prev.version, providerMs: providerMs ?? prev.providerMs, textHash, text });
+          this.#setWatermark(objectKey, { version: version ?? prev.version, providerMs: providerMs ?? prev.providerMs, textHash, text:text.slice(0,8192),textOverflow:text.length>8192, active: this.watermarks.has(objectKey) || version>1 });
           if (eventId) this.#rememberEventId(eventId);
         };
         if (commit) commitCosmetic();
@@ -151,24 +155,29 @@ export class ActivationGate {
     }
 
     const signals = extractSemanticSignals(text);
+    const active = signals.length>0 || version>1 || this.watermarks.has(objectKey);
+    if (active && objectKey && !this.watermarks.has(objectKey) && this.watermarks.size>=this.maxTrackedObjects) {
+      this.stats.capacityReviews++;
+      return {decision:'review',reason:'watermark_capacity_requires_review',wakeModel:false,signals,commit:()=>{}};
+    }
     const mergedWatermark = {
       version: version ?? prev?.version ?? null,
       providerMs: providerMs ?? prev?.providerMs ?? null,
       textHash,
-      text
+      text:text.slice(0,8192),textOverflow:text.length>8192, active
     };
     const commitFn = () => {
       if (objectKey) this.#setWatermark(objectKey, mergedWatermark);
       if (eventId) this.#rememberEventId(eventId);
     };
 
-    if (signals.length === 0 && event?.forceWake !== true) {
+    if (signals.length === 0 && forceWake !== true) {
       if (commit) commitFn();
       this.stats.droppedCosmetic++;
       return { decision: 'silent', reason: 'no_semantic_signal', wakeModel: false, signals: [], commit: commitFn };
     }
 
-    const urgent = signals.includes('retract_or_cancel') || Boolean(event?.urgent);
+    const urgent = signals.includes('retract_or_cancel') || signals.includes('standing_rule');
 
     if (this.coalesceWindowMs > 0 && !urgent && objectKey && providerMs !== null) {
       const pending = this.pendingByObject.get(objectKey);
@@ -183,6 +192,8 @@ export class ActivationGate {
         this.stats.coalesced++;
         return { decision: 'coalesced', reason: 'microbatch_window', wakeModel: false, urgent: false, signals, commit: commitCoalesced };
       }
+      if (pending && pending.count>1 && providerMs-pending.firstMs>this.coalesceWindowMs) return {decision:'flush_required',reason:'pending_work_must_flush',flushAt:providerMs,wakeModel:false,signals,commit:()=>{}};
+      if (!pending && this.pendingByObject.size>=this.maxTrackedObjects && [...this.pendingByObject.values()].every(item=>item.count>1)) return {decision:'review',reason:'pending_capacity_requires_review',wakeModel:false,signals,commit:()=>{}};
       const commitWakeWithWindow = () => {
         commitFn();
         if (pending && pending.count > 1 && providerMs - pending.firstMs > this.coalesceWindowMs) {
@@ -195,27 +206,34 @@ export class ActivationGate {
       return { decision: 'wake', reason: 'semantic_change', wakeModel: true, urgent: false, signals, commit: commitWakeWithWindow };
     }
 
+    const pending = urgent && objectKey ? this.pendingByObject.get(objectKey) : null;
+    const supersededPending = pending?.count>1 ? {event:pending.latestEvent,count:pending.count-1,reason:'superseded_by_urgent'} : null;
     const commitWake = () => {
+      if (supersededPending) this.stats.supersededPending += supersededPending.count;
       if (urgent && objectKey) this.pendingByObject.delete(objectKey);
       commitFn();
     };
     if (commit) commitWake();
     this.stats.wakes++;
-    return { decision: 'wake', reason: urgent ? 'urgent_semantic_signal' : 'semantic_change', wakeModel: true, urgent, signals, commit: commitWake };
+    return { decision: 'wake', reason: urgent ? 'urgent_semantic_signal' : 'semantic_change', wakeModel: true, urgent, signals, supersededPending, commit: commitWake };
   }
 
-  flush(nowMs) {
+  flush(nowMs, {commit=true}={}) {
     const now = parseEpochMs(nowMs);
     if (now === null) return [];
     const ready = [];
     for (const [key, pending] of this.pendingByObject.entries()) {
-      if (now - pending.firstMs > this.coalesceWindowMs) {
-        this.pendingByObject.delete(key);
-        if (pending.count > 1) {
-          this.stats.flushed++;
-          ready.push({ objectKey: key, event: pending.latestEvent, signals: pending.latestSignals, coalescedCount: pending.count - 1 });
-        }
-      }
+      if (now - pending.firstMs <= this.coalesceWindowMs) continue;
+      if (pending.count <= 1) { this.pendingByObject.delete(key); continue; }
+      const event=pending.latestEvent, count=pending.count;let completed=false;
+      const acknowledge=()=>{
+        if(completed)return;completed=true;this.stats.flushed++;
+        if(this.pendingByObject.get(key)!==pending)return;
+        if(pending.latestEvent===event && pending.count===count)this.pendingByObject.delete(key);
+        else pending.count=Math.max(1,pending.count-(count-1));
+      };
+      ready.push({objectKey:key,event,signals:pending.latestSignals,coalescedCount:count-1,commit:acknowledge});
+      if(commit)acknowledge();
     }
     return ready;
   }
@@ -224,6 +242,7 @@ export class ActivationGate {
     return {
       version: 1,
       watermarks: [...this.watermarks.entries()],
+      noiseWatermarks: [...this.noiseWatermarks.entries()],
       seenEventIds: [...this.seenEventIds],
       pendingByObject: [...this.pendingByObject.entries()],
       stats: { ...this.stats }
@@ -232,24 +251,29 @@ export class ActivationGate {
 
   importState(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return;
-    this.watermarks = new Map(Array.isArray(snapshot.watermarks) ? snapshot.watermarks : []);
-    this.seenEventIds = new Set(Array.isArray(snapshot.seenEventIds) ? snapshot.seenEventIds : []);
-    this.pendingByObject = new Map(Array.isArray(snapshot.pendingByObject) ? snapshot.pendingByObject : []);
+    this.watermarks = new Map((Array.isArray(snapshot.watermarks) ? snapshot.watermarks : []).slice(0,this.maxTrackedObjects));
+    this.noiseWatermarks = new Map((Array.isArray(snapshot.noiseWatermarks) ? snapshot.noiseWatermarks : []).slice(0,this.maxTrackedObjects));
+    this.seenEventIds = new Set(Array.isArray(snapshot.seenEventIds) ? snapshot.seenEventIds.slice(-this.maxTrackedObjects*2) : []);
+    this.pendingByObject = new Map(Array.isArray(snapshot.pendingByObject) ? snapshot.pendingByObject.slice(0,this.maxTrackedObjects) : []);
     if (snapshot.stats && typeof snapshot.stats === 'object') Object.assign(this.stats, snapshot.stats);
   }
 
   #setWatermark(key, record) {
-    if (this.watermarks.size >= this.maxTrackedObjects && !this.watermarks.has(key)) {
-      const oldest = this.watermarks.keys().next().value;
-      if (oldest !== undefined) this.watermarks.delete(oldest);
+    const active=record.active || this.watermarks.has(key);
+    const map=active?this.watermarks:this.noiseWatermarks;
+    if(active) this.noiseWatermarks.delete(key);
+    if(map.size>=this.maxTrackedObjects && !map.has(key)) {
+      if(active)return; // evaluate refuses unknown active objects at capacity.
+      map.delete(map.keys().next().value);
     }
-    this.watermarks.set(key, record);
+    map.set(key,record);
   }
 
   #setPending(key, record) {
     if (this.pendingByObject.size >= this.maxTrackedObjects && !this.pendingByObject.has(key)) {
-      const oldest = this.pendingByObject.keys().next().value;
-      if (oldest !== undefined) this.pendingByObject.delete(oldest);
+      const clean = [...this.pendingByObject.entries()].find(([,item])=>item.count===1);
+      if (!clean) throw new Error('Pending capacity requires explicit flush');
+      this.pendingByObject.delete(clean[0]);
     }
     this.pendingByObject.set(key, record);
   }

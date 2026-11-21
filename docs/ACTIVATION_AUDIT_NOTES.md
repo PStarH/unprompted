@@ -3,7 +3,8 @@
 This isolated candidate combines activation-improvement bundle `3a4b60a` on
 base `137949b` with the unique, same-base realtime changes from
 `realtime-merge-20261118`. The original live worktrees were not modified.
-It is an uncommitted review candidate, not a published release.
+Local review commits and a preserved-source branch merge record this integration;
+it is not a published release.
 
 ## Opt-in production semantic admission (default off)
 
@@ -94,3 +95,10 @@ This safety test does not constitute live Google/IAM/billing acceptance.
 
 ### Arbitrary standing-rule conditions are not an executable policy language
 The archive classifier labels `notify_on_shift` from free-form rule prose. Merely loading its original source does **not** prove any thresholds, approval conditions, or exceptions were satisfied. In opt-in `semanticGate` mode every such non-blocking rule therefore holds the affected standing-intent path with durable reason `constraint_requires_explicit_review`, including rules arriving after a draft was prepared. A new grounded, reviewed interpreter is a remaining product/engineering gate; this delivery does not silently turn conditional rules into unconditional notifications. Ordinary material changes without these rules still use the real scheduling path. Mode-off remains the explicit legacy contract; changing modes invalidates in-flight semantic work. Do not market this conservative admission layer as generic autonomous natural-language rule execution.
+
+## Follow-up deterministic hardening and synthetic pressure evidence
+
+See [ACTIVATION_PRESSURE_REVIEW.md](ACTIVATION_PRESSURE_REVIEW.md) for trusted
+authority/snapshot contracts, bounded-state fail-closed limits and the public
+seeded benchmark. These do not imply general semantic-model routing or real
+provider acceptance.
