@@ -167,8 +167,8 @@
     ],
     "total_sync_io_calls_in_runtime": 88,
     "benchmarks": {
-      "planningContextManifest_200x100m_ms": 28.02,
-      "correlate_2000_docs_ms": 92.37
+      "planningContextManifest_200x100m_ms": 26.9,
+      "correlate_2000_docs_ms": 85.4
     }
   },
   "role_5_red_team_http": {

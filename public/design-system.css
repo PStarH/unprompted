@@ -446,3 +446,53 @@ html[data-style="compact"] #taskContent[data-mode="field"] .ws-field .ws-task-se
   }
 
 html[data-motion="reduce"] .ws-task-select { transition: none !important; }
+
+/* §17. STAGESHOW CALM CENTER-STAGE & ARCHITECTURAL RESTRAINT */
+:root {
+  --ds-radius-sm: 2px;
+  --ds-radius: 4px;
+  --ds-radius-lg: 4px;
+}
+.calm-edge-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 8px 0 10px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.calm-edge-left, .calm-edge-right { display: flex; align-items: center; gap: 8px; }
+.calm-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok, #1b6b46); display: inline-block; }
+.calm-sep { opacity: 0.4; }
+.calm-edge-btn {
+  border: 0; background: transparent; padding: 2px 4px; border-radius: 2px;
+  color: var(--muted); font-size: 12px; cursor: pointer;
+}
+.calm-edge-btn:hover, .calm-edge-btn.is-active { color: var(--ink); }
+#viewHome.calm-focus-active .calm-tucked { display: none !important; }
+.calm-quiet-dock {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 24px; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--muted);
+}
+.calm-dock-links { display: flex; gap: 14px; }
+.calm-dock-hint { opacity: 0.7; }
+.calm-cmd-mask {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: flex-start; justify-content: center; padding-top: 16vh;
+  background: rgba(14, 16, 18, 0.28);
+}
+.calm-cmd-mask[hidden] { display: none; }
+.calm-cmd-panel {
+  width: min(460px, 92vw); background: var(--surface, #fff);
+  border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+}
+.calm-cmd-panel input {
+  width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 11px 14px;
+  background: transparent; font-size: 13px; outline: none;
+}
+.calm-cmd-list { max-height: 300px; overflow: auto; }
+.calm-cmd-item {
+  width: 100%; border: 0; background: transparent; text-align: left;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 14px; font-size: 12.5px; cursor: pointer; color: var(--ink);
+}
+.calm-cmd-item:hover { background: var(--surface-2, rgba(127,127,127,0.08)); }
