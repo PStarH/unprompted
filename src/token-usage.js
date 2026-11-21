@@ -62,4 +62,3 @@ export function normalizeUsage(protocol, body) {
     return null;
   }
 }
-

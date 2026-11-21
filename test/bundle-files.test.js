@@ -42,3 +42,9 @@ test('dependency bundle preserves portable links and refuses external links', t 
   fs.symlinkSync(directory, path.join(source, 'outside'));
   assert.throws(() => copyDependencyTree(source, path.join(directory, 'bad-bundle')), /absolute target/);
 });
+
+test('offline activation notes linked pressure guide is included and exact-hash smoke checked',()=>{
+  const notes=fs.readFileSync(new URL('../docs/ACTIVATION_AUDIT_NOTES.md',import.meta.url),'utf8');
+  assert.ok(notes.includes('(ACTIVATION_PRESSURE_REVIEW.md)'));
+  for(const script of ['build-macos-app.mjs','smoke-macos-app.mjs'])assert.ok(fs.readFileSync(new URL('../scripts/'+script,import.meta.url),'utf8').includes("'ACTIVATION_PRESSURE_REVIEW.md'"),script+' must ship/verify the linked offline guide');
+});
