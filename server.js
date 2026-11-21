@@ -1,3 +1,5 @@
+import { relayFetch } from './src/realtime/relay-fetch.js';
+import { RealtimeSettings, readRealtimeOptions } from './src/realtime/settings.js';
 import { publicSourceHealth } from './src/connectors/source-health.js';
 import { ModelRoutingMetrics } from './src/durable/model-routing-metrics.js';
 import { ModelRoutingService, applyModelRequestLimit } from './src/durable/model-routing.js';
@@ -270,6 +272,7 @@ let sync = new ConnectorSync({
   ...(syncTimeoutMs ? { timeoutMs: syncTimeoutMs } : {})
 });
 let monitoring = new MonitoringService({ sync, setup: localSetup, connectors: runtime.connectors });
+const realtimeSettings = new RealtimeSettings({ directory: localSetup.directory, connectors: () => runtime.connectors });
 let workspaceChanging = false;
 
 // A non-current store remains owned until its handle is actually closed. The
@@ -321,6 +324,7 @@ const publicSetupStatus = () => {
     connectorStatus: store.state.connectorStatus?.google || null
   });
   const modelRuntime = engine.reasoner.status();
+  status.realtime = realtimeSettings.describe();
   status.model = { ...status.model, active: modelRuntime.available === true,
     runtime: modelRuntime, externallyConfigured: Boolean(process.env.UNPROMPTED_MODEL_BASE_URL || process.env.UNPROMPTED_MODEL_NAME) };
   status.mcp = mcp.describe();
@@ -875,6 +879,10 @@ async function handleHttpRequest(req, res) {
         reasoner: engine.reasoner.status ? engine.reasoner.status() : { id: 'none' }
       });
     }
+    if (req.method === 'GET' && url.pathname === '/api/setup/realtime/guide') {
+      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="realtime-setup.md"', 'cache-control': 'no-store' });
+      return res.end(fs.readFileSync(new URL(url.searchParams.get('lang') === 'en' ? './docs/REALTIME.md' : './docs/REALTIME_RELAY.zh-CN.md', import.meta.url)));
+    }
     if (req.method === 'GET' && url.pathname === '/api/setup') {
       return json(res, 200, {
         ...publicSetupStatus(),
@@ -1139,7 +1147,7 @@ async function handleHttpRequest(req, res) {
         if (url.pathname === '/api/activation/flags') return json(res, 200, { flags: durableRuntime.setFlags(body) });
         if (url.pathname === '/api/privacy/revoke') {
           const connector = runtime.connectors.find(item => item.id === body?.connectorId);
-          if (connector) { connector.live = false; if (connector.auth) connector.auth.disabled = true; }
+          if (connector) { await monitoring.realtime.disconnectSource(connector.id); connector.live = false; if (connector.auth) connector.auth.disabled = true; }
           const revocation = await durableRuntime.privacy.revokePermission({ connectorId: body.connectorId, purgeLocal: body.purgeLocal === true });
           engine.changed();
           return json(res, 200, revocation);
@@ -1371,7 +1379,9 @@ async function handleHttpRequest(req, res) {
           const captured = localSetup.getConnection(id);
           oauth.cancel(id);
           const connector = runtime.connectors.find(connector => connector.id === id);
-          if (connector) { connector.live = false; if (connector.auth) connector.auth.disabled = true; }
+          if (connector) { await monitoring.realtime.disconnectSource(connector.id); connector.live = false; if (connector.auth) connector.auth.disabled = true; }
+          if (connector) monitoring.realtime.subscriptions.forgetCredentials(connector);
+          realtimeSettings.forgetProvider(id);
           localSetup.clearConnection(id);
           if (id === 'notion' && captured.broker) bestEffortBrokerRevoke(captured);
           if (body?.purgeLocal === true) await monitoring.whenIdle();
@@ -1447,6 +1457,31 @@ async function handleHttpRequest(req, res) {
         githubWebhooks?.refresh();
         return json(res, 200, { monitoring: state });
       }
+      if (url.pathname === '/api/setup/realtime/connect' || url.pathname === '/api/setup/realtime/slack' || url.pathname === '/api/setup/realtime/disconnect' || url.pathname === '/api/setup/realtime/provider' || url.pathname === '/api/setup/realtime/verification') {
+        if (demoMode) return json(res, 409, { error: 'Use the persistent workspace to save this connection.', code: 'REALTIME_DEMO' });
+        try {
+          if (url.pathname.endsWith('/verification')) {
+            const record = monitoring.realtime.subscriptions.records().find(r => r.kind === 'notion' && r.route === body?.route && realtimeSettings.accounts().some(a => a.connector === 'notion' && a.binding === r.binding));
+            if (!record) return json(res, 404, { code: 'REALTIME_NO_MATCH' });
+            const relay = readRealtimeOptions(localSetup.directory).relayConfig;
+            if (!relay) return json(res, 409, { code: 'REALTIME_NO_MATCH' });
+            const response = await relayFetch(new URL('/v1/verification/' + record.route, relay.url), { headers: { authorization: `Bearer ${relay.managementToken || relay.token}` }, signal: AbortSignal.timeout(8000) });
+            if (!response.ok) return json(res, 409, { code: 'REALTIME_NO_VERIFICATION' });
+            return json(res, 200, await response.json());
+          }
+          if (url.pathname.endsWith('/provider')) {
+            if (body?.enabled === false) await monitoring.realtime.disconnectSource(body.connector);
+            realtimeSettings.configureProvider(body);
+          } else if (url.pathname.endsWith('/disconnect')) {
+            for (const connector of runtime.connectors) await monitoring.realtime.disconnectSource(connector.id);
+            realtimeSettings.disconnect(body?.kind);
+          }
+          else if (url.pathname.endsWith('/slack')) await realtimeSettings.connectSlack(body);
+          else await realtimeSettings.connectRelay(body);
+          await monitoring.setSettings(url.pathname.endsWith('/disconnect') ? {} : { enabled: true });
+          return json(res, 200, { realtime: realtimeSettings.describe(), setup: publicSetupStatus() });
+        } catch (error) { return json(res, error.status || 500, { error: 'Realtime configuration could not be saved.', code: error.code || 'REALTIME_SAVE_FAILED' }); }
+      }
       if (url.pathname === '/api/setup/google/client') {
         if (process.env.GOOGLE_REFRESH_TOKEN) return json(res, 409, { error: 'The launch environment controls this Google connection.', code: 'GOOGLE_ENV_CONFIGURED' });
         googleOAuth.cancel();
@@ -1505,6 +1540,8 @@ async function handleHttpRequest(req, res) {
         const purgeLocal = body?.purgeLocal === true;
         const previousObservation = localSetup.get().monitoring.enabled;
         googleOAuth.cancel();
+        await monitoring.realtime.disconnectSource('google');
+        realtimeSettings.forgetProvider('google');
         localSetup.clearGoogle({ keepClient: true });
         localSetup.clearRestartRequired();
         await monitoring.setSettings({ enabled: false });
@@ -1647,7 +1684,7 @@ async function handleHttpRequest(req, res) {
       }
       return json(res, 404, { error: 'Endpoint not found' });
     }
-    if (req.method === 'GET' && (url.pathname === '/' || ['/app.js', '/model-controls.js', '/source-health.js', '/i18n.js', '/ux-state.js', '/dom-state.js', '/interactions.js', '/workspace.js', '/workspace-model.js', '/memory-space.js', '/memory-space-model.js', '/appearance.js', '/appearance-model.js', '/mcp.js', '/durable.js', '/artifacts.js', '/source-offers.js', '/styles.css', '/interactions.css', '/workspace.css', '/mcp.css', '/durable.css', '/redesign.css', '/workbench.css', '/page-focus.css', '/design-system.css', '/page-focus.js', '/memory-space.css', '/select-menu.js', '/marks/gmail.svg', '/marks/github.svg', '/marks/slack.svg', '/marks/notion.svg'].includes(url.pathname))) {
+    if (req.method === 'GET' && (url.pathname === '/' || ['/app.js', '/realtime-panel.js', '/realtime-panel.css', '/model-controls.js', '/source-health.js', '/i18n.js', '/ux-state.js', '/dom-state.js', '/interactions.js', '/workspace.js', '/workspace-model.js', '/memory-space.js', '/memory-space-model.js', '/appearance.js', '/appearance-model.js', '/mcp.js', '/durable.js', '/artifacts.js', '/source-offers.js', '/styles.css', '/interactions.css', '/workspace.css', '/mcp.css', '/durable.css', '/redesign.css', '/workbench.css', '/page-focus.css', '/design-system.css', '/page-focus.js', '/memory-space.css', '/select-menu.js', '/marks/gmail.svg', '/marks/github.svg', '/marks/slack.svg', '/marks/notion.svg'].includes(url.pathname))) {
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });

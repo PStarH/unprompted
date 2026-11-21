@@ -128,7 +128,10 @@ try {
 
   fs.mkdirSync(appRoot, { recursive: true });
   copyApplicationTree(path.join(ROOT, 'src'), path.join(appRoot, 'src'));
+  run('/usr/bin/xcrun', ['swiftc', path.join(appRoot, 'src/realtime/reminders-events.swift'), '-o', path.join(appRoot, 'src/realtime/reminders-events'), '-framework', 'EventKit', '-framework', 'AppKit', '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', path.join(appRoot, 'src/realtime/reminders-events.plist')]);
   copyApplicationTree(path.join(ROOT, 'public'), path.join(appRoot, 'public'));
+  fs.mkdirSync(path.join(appRoot, 'docs'), { recursive: true });
+  for (const guide of ['REALTIME_RELAY.zh-CN.md', 'REALTIME.md']) fs.copyFileSync(path.join(ROOT, 'docs', guide), path.join(appRoot, 'docs', guide));
   for (const filename of ['server.js', 'package.json']) fs.copyFileSync(path.join(ROOT, filename), path.join(appRoot, filename));
   if (provisionedGoogleClient) fs.writeFileSync(path.join(appRoot, 'google-oauth-client.json'), JSON.stringify(provisionedGoogleClient) + '\n');
   if (provisionedConnectorClients) fs.writeFileSync(path.join(appRoot, 'connector-clients.json'), JSON.stringify(provisionedConnectorClients) + '\n');
@@ -233,6 +236,7 @@ done
 <key>CFBundleVersion</key><string>${applicationVersion}</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSRemindersFullAccessUsageDescription</key><string>Observe changes to the Reminders lists you select.</string>
 <key>NSAppleEventsUsageDescription</key><string>Unprompted reads the Notes folders and Reminders lists you select. It can create notes in a selected folder when you explicitly authorize it.</string>
 </dict></plist>
 `;

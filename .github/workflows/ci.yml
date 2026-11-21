@@ -182,6 +182,11 @@ jobs:
           UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
         run: npm run test:connections
 
+      - name: Run realtime notification setup contract
+        env:
+          UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs
+        run: npm run test:realtime-ui
+
       - name: Run durable workspace interaction contract
         env:
           UNPROMPTED_PLAYWRIGHT_MODULE: ${{ runner.temp }}/unprompted-browser/node_modules/playwright/index.mjs

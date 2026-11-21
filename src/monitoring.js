@@ -1,5 +1,7 @@
 import { setupConstants } from './setup.js';
 import { publicFailureText, rateLimitDelay } from './connectors/source-health.js';
+import { RealtimeObservation } from './connectors/realtime.js';
+import { readRealtimeOptions } from './realtime/settings.js';
 
 const { DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS, MAX_INTERVAL_MS } = setupConstants;
 const iso = now => new Date(now()).toISOString();
@@ -29,8 +31,10 @@ export class MonitoringService {
     this.running = false;
     this.currentRun = Promise.resolve(null);
     this.stopped = false;
+    this.generation = 0;
     this.continuationRuns = 0;
     this.settings = setup.get().monitoring;
+    this.realtime = new RealtimeObservation({ connectors, sync, options: readRealtimeOptions(setup.directory) });
   }
 
   get hasLiveConnector() {
@@ -43,7 +47,10 @@ export class MonitoringService {
     this.stopped = false;
     this.continuationRuns = 0;
     this.settings = this.setup.get().monitoring;
-    if (this.settings.enabled && this.hasLiveConnector) return this.#runAndSchedule();
+    if (this.settings.enabled && this.hasLiveConnector) {
+      this.realtime.start();
+      return this.#runAndSchedule();
+    }
     return Promise.resolve(this.describe());
   }
 
@@ -64,7 +71,13 @@ export class MonitoringService {
     this.stopped = false;
     this.continuationRuns = 0;
     this.#clearTimer();
+    const generation = ++this.generation;
+    this.realtime.stop();
+    await this.realtime.whenIdle();
+    if (generation !== this.generation) return this.describe();
+    this.realtime = new RealtimeObservation({ connectors: this.connectors, sync: this.sync, options: readRealtimeOptions(this.setup.directory) });
     if (nextEnabled) {
+      this.realtime.start();
       // The first pull begins immediately; the next one is scheduled only when
       // this pass ends, so slow connectors cannot create overlapping polls.
       void this.#runAndSchedule();
@@ -105,7 +118,7 @@ export class MonitoringService {
 
   async #runAndSchedule() {
     if (this.running) return this.currentRun;
-    this.currentRun = this.#run();
+    this.currentRun = this.#run(true);
     const outcome = await this.currentRun;
     if (this.settings.enabled && !this.stopped) this.#schedule(outcome);
     return outcome;
@@ -120,7 +133,7 @@ export class MonitoringService {
     this.settings = this.setup.get().monitoring;
   }
 
-  async #run() {
+  async #run(automatic = false) {
     if (this.running) return { skipped: 'A sync is already running.', results: [] };
     if (!this.hasLiveConnector) return { skipped: 'No live connector is configured.', results: [] };
     this.running = true;
@@ -128,9 +141,10 @@ export class MonitoringService {
     this.setup.setMonitoring({ lastRunAt });
     this.settings = this.setup.get().monitoring;
     try {
-      const outcome = await this.sync.run();
+      const outcome = await this.sync.run({ excludeIds: automatic ? this.realtime.activeIds : [] });
       if (outcome?.skipped) return outcome;
       if (!outcome.results?.length) {
+        if (automatic && this.realtime.activeIds.length) return outcome;
         this.#recordFailure('No live connector returned a sync result.');
         return outcome;
       }
@@ -155,8 +169,11 @@ export class MonitoringService {
   describe() {
     this.settings = this.setup.get().monitoring;
     const intervalMs = Number(this.settings.intervalMs) || DEFAULT_INTERVAL_MS;
-    const lastSuccess = this.settings.lastSuccessAt ? Date.parse(this.settings.lastSuccessAt) : null;
-    const expiryMs = Math.max(5 * 60_000, intervalMs * 3);
+    const sources = this.realtime.describe();
+    const allRealtime = sources.length > 0 && sources.every(source => source.mode === 'realtime' && source.lastSuccessAt);
+    const lastSuccessAt = allRealtime ? sources.map(source => source.lastSuccessAt).sort()[0] : this.settings.lastSuccessAt;
+    const lastSuccess = lastSuccessAt ? Date.parse(lastSuccessAt) : null;
+    const expiryMs = Math.max(allRealtime ? this.realtime.reconcileMs * 3 : 5 * 60_000, intervalMs * 3);
     const expired = lastSuccess != null && Number.isFinite(lastSuccess) && this.now() - lastSuccess > expiryMs;
     // describe() serves GET /api/setup; a status read must not write setup
     // state. Expiry is derived from lastSuccessAt on every read instead.
@@ -170,34 +187,38 @@ export class MonitoringService {
     const status = !this.settings.enabled ? 'off'
       : !this.hasLiveConnector ? 'needs_connection'
         : this.running ? 'syncing'
-          : failedAfterSuccess ? 'failed'
-            : !this.settings.lastSuccessAt ? 'starting'
+          : failedAfterSuccess && !allRealtime ? 'failed'
+            : !lastSuccessAt ? 'starting'
               : expired ? 'expired' : 'watching';
     return {
       enabled: this.settings.enabled === true,
+      sources,
       intervalMs,
       minimumIntervalMs: MIN_INTERVAL_MS,
       status,
       running: this.running,
       configured: this.hasLiveConnector,
       lastRunAt: this.settings.lastRunAt || null,
-      lastSuccessAt: this.settings.lastSuccessAt || null,
+      lastSuccessAt: lastSuccessAt || null,
       lastFailureAt: this.settings.lastFailureAt || null,
-      lastOutcome: this.settings.lastOutcome || null,
+      lastOutcome: allRealtime ? 'success' : this.settings.lastOutcome || null,
       lastExpiredAt: this.settings.lastExpiredAt || null,
       expired,
       expiresAfterMs: expiryMs,
-      lastError: this.settings.lastError || null,
-      restartBehavior: 'enabled settings persist; each process restart performs an immediate sync before resuming the interval'
+      lastError: allRealtime ? null : this.settings.lastError || null,
+      restartBehavior: 'restore local event subscriptions and catch up from checkpoints; sources without a local event transport use periodic checks'
     };
   }
 
   async whenIdle() {
     if (this.running) await this.currentRun;
+    await this.realtime.whenIdle();
   }
 
   stop() {
+    this.generation++;
     this.stopped = true;
+    this.realtime.stop();
     this.#clearTimer();
     // Do not clear the persisted switch; re-launching the process restores it.
   }

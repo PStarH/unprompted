@@ -1,3 +1,4 @@
+import { watchReminders } from '../realtime/reminders-events.js';
 import { Connector, ConnectorError } from './connector.js';
 import { taskSnapshot } from './task-snapshot.js';
 import { NativeSourceBridge } from '../native-sources.js';
@@ -15,6 +16,9 @@ export class AppleRemindersConnector extends Connector {
     Object.assign(this, { scopeId, folders, bridge, baseUrl, now, live: Boolean(scopeId && folders.length && bridge.platform === 'darwin'), shadow: true,
       account: { id: scopeId, label: 'Selected Reminders lists' } });
   }
+  watch(options) { return watchReminders(options); }
+  get realtimeTransport() { return 'eventkit'; }
+  get realtimeCoverage() { return 'partial'; }
   validate() { return { ok: this.live, missing: this.live ? [] : ['Selected Reminders list'], detail: 'Read reminders in selected macOS lists; writes require separate user authorization.' }; }
   capabilities() { return { ...super.capabilities(), read: this.live ? ['reminders.selected_lists'] : [], observation: this.live ? 'poll' : 'none' }; }
   platformCapabilities() {

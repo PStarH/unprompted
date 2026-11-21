@@ -1,0 +1,9 @@
+**
+!src/
+!src/realtime/
+!src/realtime/**
+!scripts/
+!scripts/realtime-relay.mjs
+!deploy/
+!deploy/realtime-relay/
+!deploy/realtime-relay/Dockerfile

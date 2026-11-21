@@ -21,7 +21,8 @@ test('web installation reads a selected folder, restores it after restart and di
     assert.equal((await fetch(server.base + '/api/health')).status, 200);
     const html = await (await fetch(server.base)).text();
     assert.match(html, /id="taskContent"/);
-    assert.doesNotMatch(html, /realtime-panel/);
+    assert.match(html, /id="realtimePanel"/);
+    assert.equal((await fetch(server.base + '/realtime-panel.js')).status, 200);
   };
   const post = async (route, data) => {
     const response = await fetch(server.base + route, {

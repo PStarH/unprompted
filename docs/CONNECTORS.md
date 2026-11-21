@@ -6,9 +6,73 @@ Connect a model, then choose a source on the home page. Authorization applies
 without restarting. You can connect several sources, pause observation, retry a
 failed read and disconnect one account while keeping the others connected.
 
-## Observation
+## Local event monitoring
 
-Sources use periodic incremental checks on this computer by default. Observation starts immediately after connection and resumes on restart. Keep the local service running; pause or disconnect to stop observation. GitHub repositories can additionally use the [opt-in signed webhook receiver](GITHUB_WEBHOOKS.md). It persists delivery metadata and schedules scoped pulls through the existing observer; the notification is not evidence or authorization. It requires explicit account/repository configuration and a reachable HTTPS endpoint. Other sources continue to use polling.
+Observation runs on the user's computer; no Unprompted relay server or public
+callback endpoint is required. Sources use periodic incremental checks by
+default, and observation starts immediately after connection and resumes on
+restart. Keep the local service running; pause or disconnect to stop
+observation.
+
+Local folders use filesystem change notifications. macOS Reminders uses
+EventKit store notifications through a bundled helper (source builds compile it
+with the Xcode Command Line Tools). Slack can use an outbound Socket Mode
+connection with a user-owned Slack app. The observation panel distinguishes
+active local event connections from periodic checks and degraded connections.
+
+For Slack Socket Mode, use Node 22 or newer, enable Socket Mode in your own Slack
+app, create an app-level token with `connections:write`, and save it in
+**Connections → Realtime** or set `UNPROMPTED_SLACK_APP_TOKEN` locally before
+starting Unprompted. Subscribe that app to the user message events covered by
+the connected user's grants (`message.im`, `message.mpim`, and, when channel
+access is granted, `message.channels` and `message.groups`). The app and OAuth
+connection must belong to the same workspace and have access to the intended
+conversations. OAuth alone does not enable Socket Mode. Events wake a normal
+scoped read; socket payloads are not ingested directly. Only events configured
+and delivered by Slack can trigger immediate reads.
+
+Local filesystem and Reminders event sources are excluded from normal periodic
+passes. Initial connection, reconnection and a 15-minute recovery check
+reconcile their saved checkpoints. Failures restore periodic checks; local
+subscriptions retry after 30 seconds. Duplicate notifications are coalesced,
+and changes arriving during a read cause another pass. Pause and disconnect
+close local subscriptions.
+
+Slack Socket Mode and the optional self-hosted relay retain periodic reads
+because a connected transport does not prove complete subscription coverage.
+The interface distinguishes a connected notification transport from one that
+has received events. For notification delivery to a Mac-hosted callback, the
+Mac and relay must stay online; the relay never exposes the local workspace or
+holds provider OAuth tokens.
+
+GitHub repositories can also use the [opt-in signed webhook receiver](GITHUB_WEBHOOKS.md);
+it persists delivery metadata and schedules scoped pulls through the existing
+observer. Users with their own server can configure verified webhooks for
+GitHub repositories, Slack, Notion, Todoist, Drive, Calendar, Outlook and Gmail
+authenticated Pub/Sub push. The independent relay comes with a configuration
+CLI and Docker Compose/Caddy deployment. See
+[self-hosted relay setup (Chinese)](REALTIME_RELAY.zh-CN.md); the same guide is
+available in English from **Connections → Realtime**. Provider subscriptions
+and renewal are still configured by the owner; this is not automatic
+provisioning. In **Connections → Realtime**, enter the server address and
+connection key or import the connection file. A successful check matches
+existing accounts, saves credentials privately on this computer and enables
+observation without a restart. Environment-managed settings remain read-only.
+
+Google Workspace, Outlook, GitHub, Notion, Todoist and Apple Notes use periodic
+checks by default. Their existing grants and interfaces do not expose a
+configured local event stream without the subscription setup above; a localhost
+URL cannot receive an internet webhook. Gmail IMAP would require separate
+broader authorization; these are not silently enabled. Gmail also supports
+user-owned Pub/Sub StreamingPull without a public endpoint, but this client is
+not implemented here. This is not a claim that every connector is realtime or
+that every provider event is covered.
+
+Provider references: [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/),
+[Google push](https://developers.google.com/workspace/gmail/api/guides/push),
+[Graph notifications](https://learn.microsoft.com/graph/change-notifications-delivery-webhooks),
+[GitHub webhook limits](https://docs.github.com/en/webhooks/types-of-webhooks),
+[Notion webhooks](https://developers.notion.com/reference/webhooks).
 
 ## Available connections
 
@@ -61,9 +125,12 @@ A missing native observation or provider readback stays unknown or manual. An
 empty read, provider acceptance, a source closure or a disappeared record is not
 evidence that the agent completed the work.
 
-Source changes are observed by polling. The local `/api/stream` subscription
-publishes workspace snapshots as those observations are processed; it is not a
-provider webhook or a replayable per-event feed. GitHub repository push is optional and must be explicitly configured; other sources continue to use polling.
+Source changes are observed by periodic checks, supplemented by local event
+monitoring and optional provider subscriptions as described above. The local
+`/api/stream` subscription publishes workspace snapshots as those observations
+are processed; it is not a provider webhook or a replayable per-event feed.
+GitHub repository push and remote provider notifications are optional and must
+be explicitly configured; uncovered sources continue to use periodic checks.
 [Gmail push](https://developers.google.com/workspace/gmail/api/guides/push)
 requires Cloud Pub/Sub, and [Drive push](https://developers.google.com/workspace/drive/api/guides/push)
 requires an HTTPS webhook; both still need recovery for missed notifications.

@@ -5,9 +5,49 @@
 先连接模型，再选择一个或多个工作来源。来源授权后立即生效，无需重启。
 所有来源默认只读；断开一个来源不会影响其他来源。你可以随时暂停自动观察。
 
-## 自动观察
+## 本地事件监听
 
-默认使用本机定时增量检查。连接后立即观察，重启后恢复已保存的设置；本地服务需保持运行，暂停观察或断开来源可停止检查。GitHub 仓库还可单独配置[签名 webhook 接收器](GITHUB_WEBHOOKS.md)：持久化投递元数据后，通过现有观察器进行限定范围的补拉，通知不作为证据或授权。它需要明确的账号／仓库配置和可访问的 HTTPS 接收地址；其他来源仍使用轮询。
+监听运行在用户电脑上，不依赖 Unprompted 云服务器，也不需要公网回调地址。
+默认使用本机定时增量检查；连接后立即开始观察，重启后恢复已保存的设置，本地服务需保持运行。
+本地文件夹使用文件系统变更通知；macOS 提醒事项通过随应用打包的 EventKit 助手接收变更通知
+（源码构建首次需要 Xcode Command Line Tools）。Slack 可以使用用户自有应用的出站
+Socket Mode 连接。观察面板会区分本地实时连接、定时检查和连接降级。
+
+Slack 配置：使用 Node 22 或更新版本，在自己的 Slack 应用中启用 Socket Mode，
+创建具有 `connections:write` 权限的 app-level token，并在**连接 → 实时通知**中保存
+（也可设置环境变量 `UNPROMPTED_SLACK_APP_TOKEN`）。为应用订阅用户授权范围内的消息事件：
+`message.im`、`message.mpim`；有频道权限时再订阅 `message.channels`、`message.groups`。
+应用与 OAuth 连接必须属于同一工作区，并能访问对应会话。普通 OAuth 授权不会自动启用
+Socket Mode。事件只唤醒原有的授权读取流程，不直接把 socket 内容写入工作区。
+即时读取范围受 Slack 实际配置和投递的事件限制。
+
+本地文件夹和提醒事项事件来源不再参与普通周期检查。首次连接、重连和每 15 分钟的补偿读取
+会核对已有 checkpoint；失败时恢复定时检查，事件连接在 30 秒后重试。重复通知会合并，
+读取期间再次收到通知会补做下一轮读取。暂停和断开连接会关闭监听。
+
+Slack Socket Mode 与自托管通知通道仍保留周期读取，因为连接成功不代表事件订阅覆盖完整。
+界面区分“通知通道已连接”和“已收到通知”。Mac 托管的中继需要 Mac 和接收器保持在线，
+中继不公开本机工作区，也不保存来源 OAuth token。
+
+GitHub 仓库还可单独配置[签名 webhook 接收器](GITHUB_WEBHOOKS.md)：持久化投递元数据后，
+通过现有观察器进行限定范围的补拉，通知不作为证据或授权。用户有自己的服务器时，
+可用独立接收器接入 GitHub 仓库、Slack、Notion、Todoist、Drive、Calendar、Outlook
+和 Gmail authenticated Pub/Sub push。提供配置 CLI 和 Docker Compose/Caddy 部署配置。
+见[自托管通知配置](REALTIME_RELAY.zh-CN.md)。供应商订阅创建与续期仍需用户配置。
+软件入口在**连接 → 实时通知**：填写服务器地址和连接密钥，或导入连接文件；检测成功后
+自动匹配账号并立即启用，无需重启。环境变量管理的设置保持只读。
+
+Google Workspace、Outlook、GitHub、Notion、Todoist 和 Apple Notes 默认使用定时检查。
+现有授权与接口没有已配置的本地事件流，localhost 也不能直接接收公网 webhook。
+Gmail IMAP 需要更广的独立授权，当前没有自动启用。Gmail 还支持由本机接入用户自有
+Pub/Sub StreamingPull 订阅，但当前尚未实现该客户端。这不代表所有来源都已实时化，
+也不代表覆盖提供方的全部事件。
+
+提供方参考：[Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)、
+[Google push](https://developers.google.com/workspace/gmail/api/guides/push)、
+[Graph 通知](https://learn.microsoft.com/graph/change-notifications-delivery-webhooks)、
+[GitHub webhook](https://docs.github.com/en/webhooks/types-of-webhooks)、
+[Notion webhooks](https://developers.notion.com/reference/webhooks)。
 
 平台行动需单独授予本机账号、路径和方法范围，且不能扩大提供方实际授予的权限。MCP 行动工具也需要明确选择；未声明资金语义的自动写入仍需审核。资金操作需再绑定已确认的累计额度、当前工具／连接身份，以及准确的整数微单位金额与币种参数。限额和许可不会发起付款；缺失或不匹配的金额／币种拒绝派发，未知结果保留占额并等待核验。详见[临时授权](AUTONOMY.md)和 [API 参考](API.md)。
 
@@ -34,8 +74,9 @@
 Docs，并通过“加载更多”翻页。搜索遵循当前账号的读取范围，结果不会自动创建任务，
 也不会自动发送给模型。发送 Gmail 还需要读取 Gmail 的权限，以便独立核实已发送邮件。
 
-来源变化目前通过轮询观察；本地 `/api/stream` 可订阅更新后的工作区快照。
-它不是服务商 webhook，也不是逐事件可重放的消息流。GitHub 仓库可单独配置签名 webhook；其他来源仍使用轮询。
+来源变化通过定时检查观察，并可由上文的本地事件监听和可选的服务商订阅补充。
+本地 `/api/stream` 可订阅更新后的工作区快照；它不是服务商 webhook，也不是逐事件可重放的消息流。
+GitHub 仓库签名 webhook 和远程服务商通知都需要明确配置；未覆盖的来源仍使用定时检查。
 
 Outlook 的增量检查点过期时，应用会重新分页读取收件箱，不再使用首次连接时的
 三天限制，以覆盖长时间离线期间的邮件。相同邮件版本会去重，新 etag 或修改时间会更新本机邮件；未曾读取的
