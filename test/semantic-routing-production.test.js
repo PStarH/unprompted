@@ -8,7 +8,7 @@ import { WorkEngine } from '../src/engine.js';
 import { DurableRuntime } from '../src/durable/runtime.js';
 import { OpenAiCompatibleReasoner } from '../src/reasoning.js';
 const BODY='The cargo is now pencilled in for the following quarter.';
-function fixture(t,{mode=true,disposition='CHANGE',extra={},hold=false,prepare=false,dispositions=null,type='email.received'}={}){
+function fixture(t,{mode=true,disposition='CHANGE',extra={},hold=false,prepare=false,dispositions=null,inspectHistory=false,type='email.received'}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'semantic-routing-'));let store,engine,runtime,calls=0,start,release;const started=new Promise(r=>start=r),pending=new Promise(r=>release=r),inputs=[];
  function build(){
   store=new SqliteStore(path.join(root,'state.json'));
@@ -19,7 +19,7 @@ function fixture(t,{mode=true,disposition='CHANGE',extra={},hold=false,prepare=f
    assert.match(wire.messages[0].content,/RESTRICT/);assert.equal(input.semanticRouting,true);
    if(hold){start();await pending;}
    if(prepare)runtime.tokenBudget.setLimit({scope:'workspace',tokens:0});
-   const classification=dispositions?.[calls-1]||disposition;
+   const classification=inspectHistory?(input.event.priorSources?.length?'REVIEW':'CHANGE'):dispositions?.[calls-1]||disposition;
    const reply={matched:classification==='CHANGE',quote:classification==='REVIEW'?null:input.event.body,confidence:classification==='REVIEW'?0.4:0.95,disposition:classification,...extra};
    return {ok:true,status:200,json:async()=>({choices:[{message:{content:JSON.stringify(reply)}}],usage:{prompt_tokens:17,completion_tokens:9}})};
   }});
@@ -77,3 +77,8 @@ for(const first of ['RESTRICT','REVIEW'])test(first+' remains a durable review b
 });
 
 test('pending model review is structurally scoped, not a global account deny',async t=>{const f=fixture(t,{dispositions:['REVIEW','CHANGE']});f.ingest();await f.idle();f.ingest('two','The cargo is now allocated to an alternative berth.',{accountId:'different-account'});await f.idle();assert.equal(f.calls(),2);assert.equal(f.allows(),false);assert.equal(f.allows('two'),true);});
+
+test('a new classification must receive unclassified related originals, not only the latest favorable prose',async t=>{const f=fixture(t,{inspectHistory:true});f.ingest('one','Keep the cargo on ice.');f.ingest('two','The cargo is now allocated to an alternative berth.');await f.idle();assert.equal(f.calls(),1);assert.equal(f.inputs[0].input.event.priorSources?.[0]?.id,'event:routing-one');assert.equal(f.allows('two'),false);assert.equal(f.receipts()[0].outcome,'REVIEW');});
+test('related original context may not be truncated to fit the native request',async t=>{const f=fixture(t);f.ingest('one','Cargo '+ 'x'.repeat(580),{subject:'Cargo '+ 'y'.repeat(185)});f.ingest('two','The cargo is now allocated to an alternative berth.');await f.idle();assert.equal(f.calls(),0);assert.equal(f.allows('two'),false);assert.equal(f.receipts().length,0);});
+
+test('Forget of an original included in native history fences an in-flight positive assessment',async t=>{const f=fixture(t,{hold:true});f.ingest('one','The cargo needs further assessment.');f.ingest('two','The cargo is now allocated to an alternative berth.');const idle=f.idle();await f.started;assert.equal(f.inputs[0].input.event.priorSources[0].id,'event:routing-one');await f.runtime.privacy.forget({kind:'event',id:'event:routing-one'});f.release();await idle;assert.equal(f.receipts().some(x=>x.outcome==='ADMITTED'),false);assert.equal(f.allows('two'),false);});

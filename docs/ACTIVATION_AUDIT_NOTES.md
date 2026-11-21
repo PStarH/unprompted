@@ -149,3 +149,14 @@ The decision reason is `semantic_review_requires_owner`. Review the original
 source and explicitly reconfirm/revise the intent or change the optional mode
 before new evidence is admitted. Do not cycle modes automatically as a repair.
 Different trusted accounts/resources are not globally blocked by this review.
+
+Native assessment also receives **all available related originals** within the
+same trusted account/resource or explicit project scope, including earlier
+unclassified evidence superseded before its worker ran. Each original is a
+privacy/currentness source of the private session. The retrieval cap is64 prior
+records and800 aggregate canonical subject/body characters (current included);
+any overflow or ambiguous/incomplete original causes UNKNOWN, no paid call and
+no admission. This is an intentionally narrow complete-context mode, not silent
+history truncation or a full-mailbox semantic engine. Quotes must still ground
+in the current fresh source, not merely an old favorable message. Forget during
+the RPC invalidates the original-dependent result.

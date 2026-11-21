@@ -68,6 +68,35 @@ export class DurableSemanticActivation {
       this.results.set(event.id, {...result,objectId:event.objectId,entityKey:event.entityKey});
     }
   }
+  routingContext(event, currentFields) {
+    const payload = event.payload || {};
+    const resource = event.type === 'email.received' ? payload.threadId || payload.id : payload.id;
+    const account = payload.accountEmail || payload.accountId || '';
+    // Structural scope is the same host/connector-bound scope as #event. Text
+    // aliases and model-supplied IDs cannot expand this retrieval boundary.
+    const rows = this.runtime.db.prepare(`SELECT e.id FROM durable_inbox e
+      JOIN source_records s ON s.kind='event' AND s.id=e.id AND s.active=1
+      WHERE e.rowid<(SELECT rowid FROM durable_inbox WHERE id=?) AND e.state!='forgotten' AND e.provider=?
+      AND COALESCE(NULLIF(json_extract(e.event_json,'$.payload.accountEmail'),''),json_extract(e.event_json,'$.payload.accountId'),'')=?
+      AND ((json_extract(e.event_json,'$.type')=? AND
+        CASE WHEN json_extract(e.event_json,'$.type')='email.received'
+        THEN COALESCE(NULLIF(json_extract(e.event_json,'$.payload.threadId'),''),json_extract(e.event_json,'$.payload.id'))
+        ELSE json_extract(e.event_json,'$.payload.id') END=?)
+        OR (? IS NOT NULL AND json_extract(e.event_json,'$.payload.projectId')=?))
+      ORDER BY e.rowid DESC LIMIT 65`).all(event.id, event.connectorId, account, event.type, resource, payload.projectId || null, payload.projectId || null);
+    if (rows.length > 64) return { complete: false, priorSources: [] };
+    let characters = currentFields.subject.length + currentFields.body.length;
+    const priorSources = [];
+    for (const row of rows) {
+      const source = this.#available(row.id);
+      if (!source || !this.#event(source, iso(this.runtime.database.now()))) continue;
+      const fields = this.routing.fields(source);
+      characters += fields.subject.length + fields.body.length;
+      if (!fields.complete || characters > 800) return { complete: false, priorSources: [] };
+      priorSources.unshift({ id: source.id, subject: fields.subject, body: fields.body });
+    }
+    return { complete: true, priorSources };
+  }
   #reviewBlocked(mapped, intentId, intentVersion) {
     for (const id of this.routing.reviewEvents(intentId, intentVersion)) {
       const source = this.#available(id);

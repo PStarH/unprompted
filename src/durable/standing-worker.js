@@ -50,8 +50,9 @@ export async function runStandingIntent(job) {
         return;
       }
       const fields = routing ? this.semanticActivation.routing.fields(event) : event.type === 'email.received' ? unquotedMessageFields(event.payload) : eventContext(event);
-      if(routing && !fields.complete){this.intents.record(intent.id,eventId,'UNKNOWN','semantic_complete_context_required');return;}
-      const input = { predicate, ...(routing ? {semanticRouting:true} : {}), event: { id: event.id, subject: fields.subject.slice(0, 200), body: fields.body.slice(0, 600), ...(senderIdentity ? { senderIdentity } : {}) } };
+      const history = routing ? this.semanticActivation.routingContext(event, fields) : null;
+      if(routing && (!fields.complete || !history.complete)){this.intents.record(intent.id,eventId,'UNKNOWN','semantic_complete_context_required');return;}
+      const input = { predicate, ...(routing ? {semanticRouting:true} : {}), event: { id: event.id, subject: fields.subject.slice(0, 200), body: fields.body.slice(0, 600), ...(routing ? { priorSources: history.priorSources } : {}), ...(senderIdentity ? { senderIdentity } : {}) } };
       const sourceVersion = stableDigest(event.payload);
       const intentCurrent = () => {
         const current = this.intents.get(intentId), source = this.store.state.events.find(item => item.id === eventId);
@@ -60,7 +61,7 @@ export async function runStandingIntent(job) {
           && !this.privacy.permissionRevoked(event.connectorId) && stableDigest((source || event).payload) === sourceVersion;
       };
       privateContext = this.activationModelContext(job, { key: `standing:${intentId}:v${intentVersion}:${eventId}`,
-        input: { ...input, intentVersion, activationVersion: job.payload.activationVersion || 0, semanticVersion: job.payload.semanticVersion || 0 }, memoryContext, eventIds: [eventId], extraCurrent: intentCurrent });
+        input: { ...input, intentVersion, activationVersion: job.payload.activationVersion || 0, semanticVersion: job.payload.semanticVersion || 0 }, memoryContext, eventIds: [eventId, ...(history?.priorSources.map(source => source.id) || [])], extraCurrent: intentCurrent });
       if (privateContext) {
         // Keep semantic ownership separate from RPC admission: a cached final
         // or completed session can be recovered without spending another slot.
