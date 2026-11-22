@@ -72,7 +72,7 @@ function parseOptions(args) {
 
 function listTestFiles(directory) {
   return readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isFile() && TEST_FILE.test(entry.name))
+    .filter(entry => entry.isFile() && !entry.name.startsWith('._') && TEST_FILE.test(entry.name))
     .map(entry => entry.name)
     .sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     .map(name => path.join(directory, name));

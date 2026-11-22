@@ -2,6 +2,8 @@
 # AI agent reports go in .internal/agents/<agent>/ (see AGENTS.md).
 .internal/
 outputs/
+# Local review reports in isolated worktrees — never publish these.
+audit/
 .workbuddy-ai/
 .freebuff/
 docs/evidence/

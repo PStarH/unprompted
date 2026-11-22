@@ -100,6 +100,26 @@ test('runner accepts an explicitly selected filename with spaces', () => {
   }
 });
 
+test('runner ignores AppleDouble sidecar files when discovering tests', () => {
+  const directory = temporaryDirectory('unprompted appledouble test');
+  const marker = path.join(directory, 'selection.txt');
+  try {
+    writeTest(directory, 'real suite.test.js', `
+      import test from 'node:test';
+      import fs from 'node:fs';
+      test('real', () => fs.appendFileSync(process.env.TEST_RUNNER_MARKER, 'real\\n'));
+    `);
+    writeTest(directory, '._real suite.test.js', `
+      throw new Error('AppleDouble sidecar must not be loaded');
+    `);
+    const result = runRunner([`--test-dir=${directory}`], { TEST_RUNNER_MARKER: marker });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'real\n');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('runner returns a failing test suite exit code', () => {
   const directory = temporaryDirectory('unprompted failing test selection');
   try {
