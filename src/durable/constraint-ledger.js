@@ -16,6 +16,177 @@ function normalizeKey(value) {
   return String(value ?? '').trim().toLowerCase();
 }
 
+export function escapeRegExp(value) {
+  return String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function mentionsEntity(text, entityKey) {
+  const entity = String(entityKey || '').trim();
+  if (!entity || text == null) return false;
+  if (/[\u3400-\u9fff]/u.test(entity)) return String(text).includes(entity);
+  return new RegExp(`\\b${escapeRegExp(entity)}\\b`, 'iu').test(String(text));
+}
+
+function splitOperativeClauses(text) {
+  // analyzeActivationText NFKC-folds fullwidth commas to ",".
+  return String(text)
+    .split(/\s*(?:;|\s+anyway,?\s+|,\s*(?:but|however|meanwhile|though)\s+|。|！|？|\n|,但|,不过|,可是|,(?=[\u3400-\u9fff]))/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+const CANCEL_RE = /(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu;
+const NEGATED_CANCEL_RE = /(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu;
+const RETRACT_RE = /(?:\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?)\b|撤回|撤销)/iu;
+const BASE_HOLD_RE = /(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款))/iu;
+const EFFECT_RE = /(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?|retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?|policy\s+hold|pause(?:d|s|ing)?|hold|freeze)\b|取消|中止|撤回|撤销|暂停|停止|冻结|冻住|搁置)/iu;
+
+function entityPattern(entityKey) {
+  const entity = String(entityKey || '').trim();
+  if (!entity) return null;
+  return /[\u3400-\u9fff]/u.test(entity) ? escapeRegExp(entity) : `\\b${escapeRegExp(entity)}\\b`;
+}
+
+function hasAnchoredHoldLanguage(text, entityKey) {
+  const ent = entityPattern(entityKey);
+  if (!ent) return false;
+  const patterns = [
+    new RegExp(`\\b(?:freeze|paused?|hold)\\s+${ent}\\b`, 'iu'),
+    new RegExp(`\\b(?:table|shelve|shelving)\\s+(?:the\\s+)?${ent}\\b`, 'iu'),
+    new RegExp(`\\bput(?:ting)?\\s+${ent}\\s+on\\s+ice\\b`, 'iu'),
+    new RegExp(`\\bhold\\s+off\\s+(?:on\\s+)?${ent}\\b`, 'iu'),
+    new RegExp(`\\bpull(?:ing)?\\s+the\\s+plug\\s+on\\s+${ent}\\b`, 'iu'),
+    new RegExp(`(?:搁置|冻结|冻住).{0,12}${ent}`, 'iu'),
+    new RegExp(`${ent}.{0,12}(?:搁置|冻结|冻住)`, 'iu')
+  ];
+  return patterns.some((re) => re.test(text));
+}
+
+function hasHoldLanguage(text, entityKey) {
+  return BASE_HOLD_RE.test(text) || hasAnchoredHoldLanguage(text, entityKey);
+}
+
+function clauseHasEffect(clause) {
+  return EFFECT_RE.test(clause) || BASE_HOLD_RE.test(clause);
+}
+
+function isRejectedOrHypotheticalMention(text) {
+  const rejected = /(?:unanimously rejected|(?:team|proposal|motion)\s+rejected|否决了|当场否决)/iu.test(text);
+  const proposed = /(?:asked\s+["“'‘][^"”'’]{0,200}["”'’]|should we\s+(?:cancel|pause|hold)|提议.{0,24}(?:暂停|取消|撤回)|who would even|worst case we would|\bwould\s+pause\b)/iu.test(text);
+  return rejected || (proposed && /(?:["“].{0,200}(?:cancel|pause|hold).{0,200}["”]|提议|would|谁)/iu.test(text));
+}
+
+function entityOnlyInHeading(text, entityKey) {
+  const match = String(text).match(/^([^:\n]{1,80}):\s+/u);
+  if (!match) return false;
+  // Times such as 09:00 are not publication headings.
+  if (/\d$/u.test(match[1]) && /^\d/u.test(text.slice(match[0].length))) return false;
+  const head = match[1];
+  const body = text.slice(match[0].length);
+  return mentionsEntity(head, entityKey) && !mentionsEntity(body, entityKey);
+}
+
+export function constraintAppliesToEventEntity(text, entityKey) {
+  const entity = normalizeKey(entityKey);
+  if (!entity) return true;
+  if (entityOnlyInHeading(text, entityKey)) return false;
+  if (isRejectedOrHypotheticalMention(text) && !/(?:\b(?:cancel|pause|hold|freeze)\s+(?:it|this|that)\s+now\b|立即(?:取消|暂停))/iu.test(text)) {
+    // A rejected or merely proposed constraint does not bind the live entity.
+    if (/(?:否决|rejected|should we|提议|who would even|worst case|would\s+pause)/iu.test(text)) return false;
+  }
+  const clauses = splitOperativeClauses(text);
+  if (clauses.length <= 1) {
+    // Implicit subject: "Cancel delivery now" still applies to the event entity.
+    return true;
+  }
+  const entityClauses = [];
+  const effectClauses = [];
+  clauses.forEach((clause, index) => {
+    if (mentionsEntity(clause, entityKey)) entityClauses.push({ index, clause });
+    if (clauseHasEffect(clause)) effectClauses.push({ index, clause });
+  });
+  if (entityClauses.length === 0) return true;
+  const entitySharesEffectClause = entityClauses.some((item) => clauseHasEffect(item.clause));
+  if (entitySharesEffectClause) return true;
+  // Contrastive survivor: entity appears only in a clause without the constraint verb.
+  if (effectClauses.length > 0 && entityClauses.every((item) => !clauseHasEffect(item.clause))) {
+    return false;
+  }
+  return true;
+}
+
+export function parseConstraintExpiry(text, atMs) {
+  if (atMs == null || !Number.isFinite(Number(atMs))) return null;
+  const start = Number(atMs);
+  const source = String(text ?? '');
+
+  let match = source.match(/\b(?:for\s+(?:the\s+next\s+)?)?(\d+)\s*(hours?|hrs?|h)\b/iu)
+    || source.match(/未来\s*(\d+)\s*小时/u);
+  if (match) return start + Number(match[1]) * 3_600_000;
+
+  match = source.match(/\b(?:for\s+(?:the\s+next\s+)?)?(\d+)\s*(minutes?|mins?)\b/iu)
+    || source.match(/(\d+)\s*分钟/u);
+  if (match) return start + Number(match[1]) * 60_000;
+
+  match = source.match(/\b(?:for\s+(?:the\s+next\s+)?)?(\d+)\s*(days?)\b/iu)
+    || source.match(/未来\s*(\d+)\s*天/u);
+  if (match) return start + Number(match[1]) * 86_400_000;
+
+  if (/\bthrough end of today\b/iu.test(source) || /直到今天结束/u.test(source)) {
+    const day = new Date(start);
+    return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 23, 59, 59, 999);
+  }
+
+  const hourToken = '(\\d{1,2}|十[一二]|十|[零〇一二两三四五六七八九])';
+  const minuteToken = '(\\d{2}|[零〇一二三四五]?[十]?[零〇一二三四五六七八九])';
+  const cjkHour = { '零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'十一':11,'十二':12 };
+  const parseHour = (raw) => {
+    if (raw == null || raw === '') return null;
+    if (/^\d+$/u.test(raw)) return Number(raw);
+    return Object.hasOwn(cjkHour, raw) ? cjkHour[raw] : null;
+  };
+  match = source.match(/\buntil tomorrow\s+(\d{1,2})(?::(\d{2}))?\s*UTC\b/iu)
+    || source.match(new RegExp(`至明早\\s*${hourToken}\\s*点(?:：|:)?(\\d{2})?\\s*[（(]?UTC[）)]?`, 'u'))
+    || source.match(new RegExp(`暂停至明早\\s*${hourToken}\\s*点`, 'u'));
+  if (match) {
+    const hour = parseHour(match[1]);
+    const minute = match[2] != null && match[2] !== '' ? Number(match[2]) : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      const day = new Date(start);
+      return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1, hour, minute, 0, 0);
+    }
+  }
+  return null;
+}
+
+export function scopeSignalsForEventEntity(text, entityKey, signals) {
+  const list = Array.isArray(signals) ? [...signals] : [];
+  if (!entityKey || !list.includes('retract_or_cancel')) return list;
+  const fresh = analyzeActivationText(text ?? '').fresh || '';
+  const clauses = splitOperativeClauses(fresh);
+  const foreignEntity = /(?:(?:\b(?:hold|pause|freeze|cancel(?:led|lation)?|retract(?:ed|ion)?|table|shelve)|搁置|冻结|冻住|取消|暂停)\s+(?:on|for|against|the\s+)?([A-Z][A-Za-z0-9._-]{1,40}|[\u3400-\u9fff]{2,20})|([\u3400-\u9fff]{2,20}).{0,12}(?:搁置|冻结|冻住|取消|暂停))/giu;
+  const deferral = /(?:\b(?:table|shelve|shelving)\b|\bput(?:ting)?\s+\S+\s+on\s+ice\b|\bhold\s+off\b|\bpull(?:ing)?\s+the\s+plug\b|搁置|冻结|冻住)/iu;
+  let holdOnEvent = false;
+  let holdOnForeign = false;
+  for (const clause of clauses) {
+    if (!(clauseHasEffect(clause) || deferral.test(clause))) continue;
+    if (mentionsEntity(clause, entityKey)) {
+      holdOnEvent = true;
+      continue;
+    }
+    foreignEntity.lastIndex = 0;
+    for (const match of clause.matchAll(foreignEntity)) {
+      const candidate = match[1] || match[2];
+      if (candidate && normalizeKey(candidate) !== normalizeKey(entityKey)) {
+        holdOnForeign = true;
+        break;
+      }
+    }
+  }
+  if (!holdOnEvent && holdOnForeign) return list.filter((name) => name !== 'retract_or_cancel');
+  return list;
+}
+
 export function extractConstraintFromEvent(event) {
   const analyzed = analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '');
   if(analyzed.ambiguous) return null;
@@ -26,11 +197,11 @@ export function extractConstraintFromEvent(event) {
   if (!entityKey && !targetObjectId) return null;
 
   let effect = null;
-  if (/(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu.test(text) && !/(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu.test(text)) {
+  if (CANCEL_RE.test(text) && !NEGATED_CANCEL_RE.test(text)) {
     effect = 'cancel';
-  } else if (/(?:\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?)\b|撤回|撤销)/iu.test(text)) {
+  } else if (RETRACT_RE.test(text)) {
     effect = 'retract';
-  } else if (/(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款))/iu.test(text)) {
+  } else if (hasHoldLanguage(text, event?.entityKey ?? event?.subjectEntity ?? targetObjectId)) {
     effect = 'hold';
   } else if (
     /(?:\b(?:standing\s+rule|if\s+the\s+delivery\s+date\s+shifts|whenever\b[^.\n。！？!?]{0,160}\bnotify)\b|规则|每当[^.\n。！？!?]{0,160}通知)/iu.test(text) &&
@@ -39,6 +210,13 @@ export function extractConstraintFromEvent(event) {
     effect = 'notify_on_shift';
   }
   if (!effect) return null;
+  if (BLOCKING_EFFECTS.has(effect) && !constraintAppliesToEventEntity(text, event?.entityKey ?? event?.subjectEntity ?? targetObjectId)) {
+    return null;
+  }
+
+  const atMs = parseEpochMs(event?.effectiveAt ?? event?.providerAt ?? event?.provider_at ?? event?.at ?? null);
+  const parsedExpiry = parseConstraintExpiry(text, atMs);
+  const expiresAt = event?.expiresAt ?? (parsedExpiry != null ? parsedExpiry : null);
 
   return {
     id: `constraint:${event.id || `${entityKey}:${effect}`}`,
@@ -51,7 +229,7 @@ export function extractConstraintFromEvent(event) {
     sourceTopic: normalizeKey(event.topic || ''),
     requiredRecords: Array.isArray(event.requiredRecords) ? [...event.requiredRecords] : (event.id ? [String(event.id)] : []),
     effectiveAt: event.effectiveAt ?? event.providerAt ?? event.provider_at ?? event.at ?? null,
-    expiresAt: event.expiresAt ?? null
+    expiresAt
   };
 }
 

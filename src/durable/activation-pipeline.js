@@ -1,6 +1,6 @@
 import { ActivationGate, parseEpochMs } from './activation-gate.js';
 import { analyzeActivationText } from './activation-text.js';
-import { ConstraintLedger, extractConstraintFromEvent } from './constraint-ledger.js';
+import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity } from './constraint-ledger.js';
 
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
 
@@ -75,6 +75,8 @@ export class ActivationPipeline {
     if (gateResult.reason === 'stale_reordered_version') this.metrics.staleDrops++;
 
     if (gateResult.decision === 'coalesced') {
+      const indexed = this.#indexFreshBlockingConstraint(event, gateResult);
+      if (indexed) return indexed;
       gateResult.commit();
       this.metrics.coalescedEvents++;
       return {
@@ -89,6 +91,10 @@ export class ActivationPipeline {
     }
 
     if (!gateResult.wakeModel) {
+      if (gateResult.reason === 'no_semantic_signal') {
+        const indexed = this.#indexFreshBlockingConstraint(event, gateResult);
+        if (indexed) return indexed;
+      }
       gateResult.commit();
       this.metrics.silentDrops++;
       return {
@@ -195,11 +201,14 @@ export class ActivationPipeline {
 
     const decision = typeof decide === 'function'
       ? decide({ event:{...event,text:analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '').fresh}, signals: gateResult.signals, constraints: activeConstraints, rereadRecords, missingRecordIds })
-      : {
-          trigger: !gateResult.signals.includes('retract_or_cancel') &&
-            (activeConstraints.some(c => c.effect === 'notify_on_shift') || gateResult.signals.includes('confirm_or_approve')),
-          urgent: gateResult.urgent
-        };
+      : (() => {
+          const signals = scopeSignalsForEventEntity(event?.text ?? event?.body ?? event?.content ?? '', event?.entityKey ?? event?.subjectEntity, gateResult.signals);
+          return {
+            trigger: !signals.includes('retract_or_cancel') &&
+              (activeConstraints.some(c => c.effect === 'notify_on_shift') || signals.includes('confirm_or_approve')),
+            urgent: Boolean(gateResult.urgent && signals.includes('retract_or_cancel')) || signals.includes('standing_rule')
+          };
+        })();
     if (decision && typeof decision.then === 'function') {
       throw new TypeError('decide callback must be synchronous in ActivationPipeline.process()');
     }
@@ -255,6 +264,23 @@ export class ActivationPipeline {
       blockingConstraintId: null,
       slaBreached,
       constraintsCited: activeConstraints.map(c => c.sourceEventId).filter(Boolean)
+    };
+  }
+
+  #indexFreshBlockingConstraint(event, gateResult) {
+    const extracted = extractConstraintFromEvent(event);
+    if (!extracted || !BLOCKING_EFFECTS.has(extracted.effect)) return null;
+    this.ledger.record(extracted, this.authorityForEvent(event));
+    this.metrics.constraintsRecorded++;
+    gateResult.commit();
+    return {
+      eventId: event?.id ?? null,
+      action: 'indexed_constraint',
+      reason: extracted.effect,
+      wokeModel: false,
+      rereadRecords: [],
+      missingRecordIds: [],
+      blockingConstraintId: extracted.id
     };
   }
 

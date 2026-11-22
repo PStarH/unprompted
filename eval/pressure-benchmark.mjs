@@ -212,7 +212,11 @@ export function createScopedLedgerOverlay() {
 }
 
 async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
-  const pipe = new ActivationPipeline(sc.pipelineOptions || {});
+  let clockMs = null;
+  const options = { ...(sc.pipelineOptions || {}) };
+  const userNow = options.now;
+  options.now = () => (typeof userNow === 'function' ? userNow() : (clockMs != null ? clockMs : Date.now()));
+  const pipe = new ActivationPipeline(options);
   const scopedOverlay = createScopedLedgerOverlay();
   const stepOutcomes = [];
   const seenHistory = [];
@@ -224,6 +228,7 @@ async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
   for (let i = 0; i < sc.events.length; i++) {
     const ev = sc.events[i];
     const atMs = typeof ev.at === 'number' ? ev.at : (ev.at ? Date.parse(ev.at) : null);
+    if (Number.isFinite(atMs)) clockMs = atMs;
     let out;
 
     const layer0Settled = (result) => {
@@ -351,6 +356,8 @@ async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
     expected: sc.expectedAction,
     actual: finalOut?.action || 'none',
     reason: finalOut?.reason || '',
+    earlyTrigger,
+    trajectoryOk,
     isFalsePositive,
     isMissedNotification,
     expectedTrigger,
@@ -984,7 +991,12 @@ export async function runRsiPressureBenchmark({
 
       if (res.passed) { passed++; b.passed++; }
       else if (rsiMode !== 'audit' || sc.split === 'dev') {
-        failures.push({ id: sc.id, tier: sc.tier, split: sc.split, archetype: sc.archetype, expected: res.expected, actual: res.actual, reason: res.reason });
+        failures.push({
+          id: sc.id, tier: sc.tier, split: sc.split, archetype: sc.archetype,
+          expected: res.expected, actual: res.actual, reason: res.reason,
+          earlyTrigger: Boolean(res.earlyTrigger),
+          trajectoryOk: res.trajectoryOk !== false
+        });
       }
 
       if (sc.split === 'dev') { devT++; b.devT++; if (res.passed) { devP++; b.devP++; } }
