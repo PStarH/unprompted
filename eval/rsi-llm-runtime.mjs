@@ -9,7 +9,8 @@ import {
   createCheckpointStore,
   parseRetryAfterMs,
   channelRetryDelayMs,
-  defaultNoProgressMs
+  defaultNoProgressMs,
+  isProviderThrottleText
 } from './rsi-llm-checkpoint.mjs';
 
 export {
@@ -21,7 +22,8 @@ export {
   createCheckpointStore,
   parseRetryAfterMs,
   channelRetryDelayMs,
-  defaultNoProgressMs
+  defaultNoProgressMs,
+  isProviderThrottleText
 };
 
 export const RSI_CLI_FLAGS = Object.freeze([
@@ -385,6 +387,11 @@ export function createLlmTransport({
       if (attemptsThisCall > 1) usage.retries++;
       try {
         const text = await invokeOnce(systemPrompt, userContent, { budget, jsonMode });
+        if (isProviderThrottleText(text) && !/"action"\s*:/.test(String(text || ''))) {
+          const err = new Error('provider_throttle: ' + String(text || '').slice(0, 160));
+          err.status = 429;
+          throw err;
+        }
         lastSuccessAt = nowFn();
         usage.totalLatencyMs += performance.now() - t0;
         return text;

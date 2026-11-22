@@ -24,7 +24,8 @@ import {
   buildLlmRequestHash,
   parseRetryAfterMs,
   channelRetryDelayMs,
-  resolveChannelPolicy
+  resolveChannelPolicy,
+  isProviderThrottleText
 } from '../eval/pressure-benchmark.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -514,5 +515,41 @@ test('retry-backoff pauses after a no-progress window instead of aborting at thr
     assert.equal(adapter.usage.liveCalls, 1);
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test('provider throttle 200 text is retried and not checkpointed as a model decision', async () => {
+  assert.equal(isProviderThrottleText('当前网络的请求存在异常，已被临时限制访问，请稍后再试。'), true);
+  assert.equal(isProviderThrottleText('{"action":"silent","reason":"ok"}'), false);
+  const original = globalThis.fetch;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsi-ckpt-'));
+  const file = path.join(dir, 'ckpt.json');
+  let n = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    n++;
+    if (n === 1) {
+      return Response.json({ choices: [{ message: { content: '当前网络的请求存在异常，已被临时限制访问，请稍后再试。' }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 1 } });
+    }
+    return Response.json({ choices: [{ message: { content: '{"action":"silent","reason":"real-decision"}' } }], usage: { prompt_tokens: 3, completion_tokens: 4 } });
+  };
+  try {
+    const adapter = createLlmAdapter({
+      provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425',
+      timeoutMs: 1000, maxRetries: 0, stream: false, channelPolicy: 'retry-backoff',
+      checkpointPath: file, sleep: async () => {}, backoffSchedule: [1]
+    });
+    const decision = await adapter.route({ event: { text: 'pong', senderRole: 'owner' }, signals: [], constraints: [] });
+    assert.equal(decision.action, 'silent');
+    assert.equal(decision.reason, 'real-decision');
+    assert.equal(n, 2);
+    assert.equal(adapter.usage.transportRetries, 1);
+    assert.equal(decision.cached, false);
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

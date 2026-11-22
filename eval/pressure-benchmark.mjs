@@ -78,6 +78,7 @@ export {
   createCheckpointStore,
   parseRetryAfterMs,
   channelRetryDelayMs,
+  isProviderThrottleText,
   resolveLlmApiKey,
   resolveLlmEndpoint,
   senderMayReleaseHold,

@@ -203,3 +203,10 @@ export function createCheckpointStore(filePath, config, { now = () => Date.now()
     persist
   };
 }
+
+export function isProviderThrottleText(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (/已被临时限制访问|当前网络的请求存在异常|请稍后再试/.test(s)) return true;
+  return /temporarily (restricted|limited|throttled)|access has been (temporarily )?restricted|please try again later/i.test(s);
+}
