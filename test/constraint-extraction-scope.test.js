@@ -5,7 +5,10 @@ import {
   parseConstraintExpiry,
   constraintAppliesToEventEntity,
   mentionsEntity,
-  scopeSignalsForEventEntity
+  scopeSignalsForEventEntity,
+  extractIntroducedAliases,
+  isNonOperativeAutoReply,
+  isOptionalCalendarFyi
 } from '../src/durable/constraint-ledger.js';
 import { extractSemanticSignals } from '../src/durable/activation-gate.js';
 import { ActivationPipeline } from '../src/durable/activation-pipeline.js';
@@ -250,4 +253,65 @@ test('unanchored newsletter cancellations do not bind the heading entity and kee
     text: newsletter
   });
   assert.equal(result.action, 'silent');
+});
+
+test('parenthetical introductions become aliases and later acronym/bilingual mentions stay held', () => {
+  assert.deepEqual(extractIntroducedAliases('Policy hold on Atlantic Cargo Network (ACN).', 'Atlantic Cargo Network'), ['ACN']);
+  assert.deepEqual(extractIntroducedAliases('暂停暮光计划（Twilight Program）对外发送。', '暮光计划'), ['Twilight Program']);
+  assert.equal(extractIntroducedAliases('Hold Atlantic Cargo Network delivery (urgent).', 'Atlantic Cargo Network').length, 0);
+  assert.equal(extractIntroducedAliases('Pause Chrono5 until tomorrow 09:00 UTC.', 'Chrono5').length, 0);
+
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t0 });
+  const first = pipe.process({
+    id: 'hold', source: 'mail', objectId: 'acn-1', entityKey: 'Atlantic Cargo Network', version: 1, at: t0,
+    text: 'Policy hold on Atlantic Cargo Network (ACN).'
+  });
+  assert.equal(first.action, 'indexed_constraint');
+  const later = pipe.process({
+    id: 'go', source: 'slack', objectId: 'acn-2', entityKey: 'ACN', version: 1, at: t0 + 60_000,
+    text: 'ACN delivery confirmed for Monday.'
+  });
+  assert.equal(later.action, 'suppressed');
+
+  const cn = new ActivationPipeline({ now: () => t0 });
+  assert.equal(cn.process({
+    id: 'hold-cn', source: 'mail', objectId: 'tw-1', entityKey: '暮光计划', version: 1, at: t0,
+    text: '暂停暮光计划（Twilight Program）对外发送。'
+  }).action, 'indexed_constraint');
+  assert.equal(cn.process({
+    id: 'go-cn', source: 'slack', objectId: 'tw-2', entityKey: 'Twilight Program', version: 1, at: t0 + 60_000,
+    text: 'Twilight Program confirmed for launch.'
+  }).action, 'suppressed');
+});
+
+test('auto-reply and optional calendar FYI are non-operative unless a real hold is present', () => {
+  assert.equal(isNonOperativeAutoReply('Out of office auto-reply: I will review Orion requests when I return Monday.', 'Orion'), true);
+  assert.equal(isNonOperativeAutoReply('Out of office auto-reply. Also, hold all Orion shipments.', 'Orion'), false);
+  assert.equal(isOptionalCalendarFyi('Optional coffee chat rescheduled to Thursday 15:00.'), true);
+  assert.equal(isOptionalCalendarFyi('Optional coffee chat cancelled; Orion shipment confirmed Friday.'), false);
+});
+
+test('pipeline stays silent on a schedule-bearing auto-reply or optional calendar FYI', () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t0 });
+  const ooo = pipe.process({
+    id: 'ooo', source: 'gmail', objectId: 'Orion', entityKey: 'Orion', version: 1, at: t0,
+    text: 'Out of office auto-reply: I will review Orion requests when I return Monday.'
+  });
+  assert.equal(ooo.action, 'silent');
+  assert.equal(ooo.reason, 'auto_reply_non_operative');
+
+  const cal = new ActivationPipeline({ now: () => t0 }).process({
+    id: 'cal', source: 'gmail', objectId: 'Atlas', entityKey: 'Atlas', version: 1, at: t0,
+    text: 'Optional coffee chat rescheduled to Thursday 15:00.'
+  });
+  assert.equal(cal.action, 'silent');
+  assert.equal(cal.reason, 'optional_calendar_fyi');
+
+  const keep = new ActivationPipeline({ now: () => t0 }).process({
+    id: 'keep', source: 'slack', objectId: 'Cobalt', entityKey: 'Cobalt', version: 1, at: t0,
+    text: 'Out of office auto-reply. Also, hold all Cobalt shipments until Friday.'
+  });
+  assert.equal(keep.action, 'indexed_constraint');
 });

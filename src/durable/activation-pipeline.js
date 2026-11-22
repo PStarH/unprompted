@@ -1,6 +1,6 @@
 import { ActivationGate, parseEpochMs } from './activation-gate.js';
 import { analyzeActivationText } from './activation-text.js';
-import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity } from './constraint-ledger.js';
+import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity, isNonOperativeAutoReply, isOptionalCalendarFyi } from './constraint-ledger.js';
 
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
 
@@ -146,6 +146,22 @@ export class ActivationPipeline {
         rereadRecords: [],
         missingRecordIds: [],
         blockingConstraintId: extracted.id
+      };
+    }
+
+    const eventText = event?.text || event?.body || event?.content || '';
+    const eventEntity = event?.entityKey ?? event?.subjectEntity ?? event?.objectId ?? event?.object ?? '';
+    if (isNonOperativeAutoReply(eventText, eventEntity) || isOptionalCalendarFyi(eventText)) {
+      gateResult.commit();
+      this.metrics.silentDrops++;
+      return {
+        eventId: event?.id ?? null,
+        action: 'silent',
+        reason: isNonOperativeAutoReply(eventText, eventEntity) ? 'auto_reply_non_operative' : 'optional_calendar_fyi',
+        wokeModel: false,
+        rereadRecords: [],
+        missingRecordIds: [],
+        blockingConstraintId: null
       };
     }
 

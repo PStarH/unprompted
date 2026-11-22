@@ -47,7 +47,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { ActivationPipeline } from '../src/durable/activation-pipeline.js';
 import { extractSemanticSignals } from '../src/durable/activation-gate.js';
-import { constraintAppliesToEventEntity, scopeSignalsForEventEntity } from '../src/durable/constraint-ledger.js';
+import { constraintAppliesToEventEntity, scopeSignalsForEventEntity, extractIntroducedAliases, isNonOperativeAutoReply, isOptionalCalendarFyi } from '../src/durable/constraint-ledger.js';
 import { lexicalEmbedding } from '../src/durable/memory.js';
 import { memoryConsumable } from '../src/memory-lifecycle.js';
 import { planningContextManifest } from '../src/durable/planning-context.js';
@@ -257,16 +257,22 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
         channel: ev.source || '',
         atMs
       };
+      const eventText = ev.text || ev.body || ev.content || '';
+      if (isNonOperativeAutoReply(eventText, eventEntity) && ['record_hold', 'record_cancel', 'trigger', 'ask_clarification', 'release_hold'].includes(decision.action)) {
+        return { eventId: ev.id, action: 'silent', reason: 'auto_reply_non_operative', wokeModel };
+      }
+      if (isOptionalCalendarFyi(eventText) && ['record_hold', 'record_cancel', 'trigger', 'ask_clarification'].includes(decision.action)) {
+        return { eventId: ev.id, action: 'silent', reason: 'optional_calendar_fyi', wokeModel };
+      }
       if (decision.action === 'record_hold' || decision.action === 'record_cancel') {
         const effect = decision.action === 'record_cancel' ? 'cancel' : 'hold';
-        const eventText = ev.text || ev.body || ev.content || '';
         const appliesToEvent = !eventEntity || constraintAppliesToEventEntity(eventText, eventEntity);
         if (appliesToEvent) {
           scopedOverlay.record({
             id: `llm:${ev.id}`,
             entityKey: targetKey,
             objectId: ev.objectId || '',
-            aliases: decision.aliases || [],
+            aliases: [...new Set([...(decision.aliases || []), ...extractIntroducedAliases(eventText || ev.text || '', targetKey || eventEntity)])],
             context: ev.context || 'work',
             effect,
             scopeTag: decision.scopeTag,
@@ -284,7 +290,7 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
             id: `llm:${ev.id}:foreign`,
             entityKey: foreign,
             objectId: foreign,
-            aliases: decision.aliases || [],
+            aliases: [...new Set([...(decision.aliases || []), ...extractIntroducedAliases(eventText || ev.text || '', targetKey || eventEntity)])],
             context: ev.context || 'work',
             effect,
             scopeTag: decision.scopeTag,

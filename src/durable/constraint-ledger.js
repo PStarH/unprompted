@@ -188,6 +188,67 @@ export function scopeSignalsForEventEntity(text, entityKey, signals) {
   return list;
 }
 
+
+const ALIAS_DENY = new Set([
+  'utc', 'gmt', 'cst', 'est', 'pst', 'cet', 'jst', 'bst', 'ist',
+  'urgent', 'optional', 'confidential', 'internal', 'updated', 'new',
+  'all', 'the', 'and', 'or', 'for', 'to', 'on', 'at', 'of',
+  'today', 'tomorrow', 'yesterday', 'hours', 'hour', 'minutes', 'minute',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'
+]);
+
+function isPlausibleAlias(alias, entityKey) {
+  const value = String(alias || '').trim();
+  if (!value) return false;
+  if (normalizeKey(value) === normalizeKey(entityKey)) return false;
+  if (ALIAS_DENY.has(normalizeKey(value))) return false;
+  if (/^\d/.test(value)) return false;
+  if (/^[A-Z]{2,12}$/.test(value)) return true;
+  if (/^[A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+){0,5}$/.test(value)) return true;
+  if (/^[\u3400-\u9fff]{2,20}$/u.test(value)) return true;
+  return false;
+}
+
+export function extractIntroducedAliases(text, entityKey) {
+  const entity = String(entityKey || '').trim();
+  if (!entity) return [];
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  const ent = escapeRegExp(entity);
+  const aliases = new Set();
+  const after = new RegExp(`${ent}\\s*[（(]\\s*([^）)]{1,80})\\s*[）)]`, 'gu');
+  const before = new RegExp(`([^,;:\\n（()]{1,80})\\s*[（(]\\s*${ent}\\s*[）)]`, 'gu');
+  for (const match of fresh.matchAll(after)) {
+    if (isPlausibleAlias(match[1], entity)) aliases.add(match[1].trim());
+  }
+  for (const match of fresh.matchAll(before)) {
+    if (isPlausibleAlias(match[1], entity)) aliases.add(match[1].trim());
+  }
+  return [...aliases];
+}
+
+export function isNonOperativeAutoReply(text, entityKey) {
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  if (!/(?:\bout\s+of\s+office\b|\bauto-?reply\b|\bautomatic\s+(?:reply|response)\b|自动回复|不在办公室)/iu.test(fresh)) {
+    return false;
+  }
+  return extractConstraintFromEvent({
+    id: 'auto-reply-probe',
+    source: 'probe',
+    objectId: entityKey || 'probe',
+    entityKey: entityKey || 'probe',
+    text: fresh
+  }) == null;
+}
+
+export function isOptionalCalendarFyi(text) {
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  if (!/\boptional\b|可选|自愿参加/iu.test(fresh)) return false;
+  const informal = /\b(coffee(?:\s+chat)?|lunch|catch-?up|happy\s+hour|drinks?)\b|喝咖啡|午饭|午餐/iu.test(fresh);
+  if (!informal) return false;
+  const operational = /\b(deliver(?:y|ed)?|shipment|launch|invoice|payout|cutover|approval|confirm(?:ed)?)\b|发货|上线|交付/iu.test(fresh);
+  return !operational;
+}
+
 export function extractConstraintFromEvent(event) {
   const analyzed = analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '');
   if(analyzed.ambiguous) return null;
@@ -230,7 +291,8 @@ export function extractConstraintFromEvent(event) {
     sourceTopic: normalizeKey(event.topic || ''),
     requiredRecords: Array.isArray(event.requiredRecords) ? [...event.requiredRecords] : (event.id ? [String(event.id)] : []),
     effectiveAt: event.effectiveAt ?? event.providerAt ?? event.provider_at ?? event.at ?? null,
-    expiresAt
+    expiresAt,
+    aliases: extractIntroducedAliases(text, event?.entityKey ?? event?.subjectEntity ?? targetObjectId)
   };
 }
 
@@ -258,6 +320,7 @@ export class ConstraintLedger {
     if (existing) {
       if (existing.entityKey) this.byEntity.get(existing.entityKey)?.delete(id);
       if (existing.objectId) this.byObject.get(existing.objectId)?.delete(id);
+      for (const alias of existing.aliases || []) this.byEntity.get(normalizeKey(alias))?.delete(id);
     }
 
     const entityKey = normalizeKey(entry.entityKey);
@@ -275,11 +338,15 @@ export class ConstraintLedger {
       effectiveAt: entry.effectiveAt ?? null,
       expiresAt: entry.expiresAt ?? null,
       principal: typeof authority.principal==='string' ? authority.principal.slice(0,160) : null,
-      supersededBy: null
+      supersededBy: null,
+      aliases: [...new Set((Array.isArray(entry.aliases) ? entry.aliases : [])
+        .map((value) => String(value || '').trim())
+        .filter((value) => value && normalizeKey(value) !== entityKey))]
     };
     this.byId.set(id, normalized);
     if (entityKey) this.#index(this.byEntity, entityKey, id);
     if (objectId) this.#index(this.byObject, objectId, id);
+    for (const alias of normalized.aliases) this.#index(this.byEntity, normalizeKey(alias), id);
     return normalized;
   }
 
@@ -350,7 +417,7 @@ export class ConstraintLedger {
     this.retentionNow=Math.max(this.retentionNow,now);let removed=0;
     for(const [id,rec] of this.byId)if(rec.supersededBy || rec.expiresAt!=null && parseEpochMs(rec.expiresAt)<this.retentionNow) {
       this.byId.delete(id);this.#retire(id);removed++;
-      for(const [map,key] of [[this.byEntity,rec.entityKey],[this.byObject,rec.objectId]]) {
+      for(const [map,key] of [[this.byEntity,rec.entityKey],[this.byObject,rec.objectId], ...((rec.aliases||[]).map((alias)=>[this.byEntity,normalizeKey(alias)]))]) {
         const set=map.get(key);set?.delete(id);if(set?.size===0)map.delete(key);
       }
     }

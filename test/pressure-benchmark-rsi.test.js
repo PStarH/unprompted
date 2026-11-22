@@ -682,3 +682,32 @@ test('untrusted LLM release of an overlay owner hold is still refused', async ()
   assert.notEqual(res.actual, 'released_constraint');
   assert.notEqual(res.actual, 'trigger');
 });
+
+test('joint does not index an LLM hold from a pure out-of-office auto-reply', async () => {
+  const ev = {
+    id: 'ooo', source: 'gmail', objectId: 'Orion', entityKey: 'Orion', version: 1,
+    at: Date.parse('2026-10-10T10:00:00Z'),
+    text: 'Out of office auto-reply: I will review Orion requests when I return Monday.'
+  };
+  const res = await runScenario({ id: 'ooo-hold', events: [ev], expectedAction: 'silent' }, {
+    routing: 'joint',
+    llmAdapter: { route: async () => ({ action: 'record_hold' }) }
+  });
+  assert.equal(res.actual, 'silent');
+  assert.notEqual(res.reason, 'llm_hold');
+  assert.equal(res.passed, true);
+});
+
+test('joint does not trigger on an optional informal calendar reschedule', async () => {
+  const ev = {
+    id: 'cal', source: 'gmail', objectId: 'Atlas', entityKey: 'Atlas', version: 1,
+    at: Date.parse('2026-10-10T10:00:00Z'),
+    text: 'Optional coffee chat rescheduled to Thursday 15:00.'
+  };
+  const res = await runScenario({ id: 'cal-fyi', events: [ev], expectedAction: 'silent' }, {
+    routing: 'joint',
+    llmAdapter: { route: async () => ({ action: 'trigger', reason: 'schedule change' }) }
+  });
+  assert.equal(res.actual, 'silent');
+  assert.equal(res.passed, true);
+});
