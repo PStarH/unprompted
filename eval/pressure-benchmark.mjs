@@ -53,6 +53,7 @@ import {
   isRsiCliArgs,
   LlmAuthError,
   LlmChannelAbortError,
+  LlmChannelPauseError,
   createLlmAdapter as createLlmAdapterFromRuntime
 } from './rsi-llm-runtime.mjs';
 export {
@@ -69,7 +70,14 @@ export {
   LlmAuthError,
   LlmChannelError,
   LlmChannelAbortError,
+  LlmChannelPauseError,
   isLlmChannelFailure,
+  resolveChannelPolicy,
+  buildLlmConfigFingerprint,
+  buildLlmRequestHash,
+  createCheckpointStore,
+  parseRetryAfterMs,
+  channelRetryDelayMs,
   resolveLlmApiKey,
   resolveLlmEndpoint,
   senderMayReleaseHold,
@@ -298,7 +306,13 @@ async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
             channel: ev.source || '',
             atMs
           });
-          const decision = await llmAdapter.route({ event: ev, signals: probe.signals, constraints: activeScoped, history: seenHistory });
+          const decision = await llmAdapter.route({
+            event: ev,
+            signals: probe.signals,
+            constraints: activeScoped,
+            history: seenHistory,
+            meta: { scenarioId: sc.id, eventId: ev.id, eventIndex: i }
+          });
           if (!out) {
             try { probe.commit(); } catch {}
           }
@@ -913,6 +927,15 @@ export async function runRsiPressureBenchmark({
     let channelAbort = null;
 
     for (const sc of scenarios) {
+      if (llmAdapter?.shouldPause?.()) {
+        channelAbort = {
+          atScenarioId: sc.id,
+          kind: 'pause',
+          message: 'Paused before scenario ' + sc.id + ' (' + (llmAdapter.pauseControl?.reason || 'pause_requested') + ')',
+          resumable: true
+        };
+        break;
+      }
       let res;
       try {
         res = await runScenario(sc, { llmAdapter, routing });
@@ -920,14 +943,38 @@ export async function runRsiPressureBenchmark({
         if (err instanceof LlmChannelAbortError) {
           channelAbort = {
             atScenarioId: sc.id,
+            kind: 'abort',
             consecutive: err.consecutive,
             limit: err.limit,
             status: err.status,
-            message: err.message
+            message: err.message,
+            resumable: false
+          };
+          break;
+        }
+        if (err instanceof LlmChannelPauseError) {
+          channelAbort = {
+            atScenarioId: sc.id,
+            kind: 'pause',
+            consecutive: err.consecutive,
+            status: err.status,
+            lastSuccessAt: err.lastSuccessAt,
+            elapsedMs: err.elapsedMs,
+            message: err.message,
+            resumable: true
           };
           break;
         }
         throw err;
+      }
+      if (llmAdapter?.shouldPause?.()) {
+        channelAbort = {
+          atScenarioId: sc.id,
+          kind: 'pause',
+          message: 'Paused after scenario ' + sc.id + ' (' + (llmAdapter.pauseControl?.reason || 'pause_requested') + ')',
+          resumable: true
+        };
+        break;
       }
       if (!byTier.has(sc.tier)) byTier.set(sc.tier, { tier: sc.tier, total: 0, passed: 0, devT: 0, devP: 0, hoT: 0, hoP: 0 });
       const b = byTier.get(sc.tier);
@@ -1014,6 +1061,13 @@ export async function runRsiPressureBenchmark({
     semanticTrack: semanticReport,
     externalQaTrack: externalQa,
     llmUsage: llmAdapter ? llmAdapter.usage : null,
+    checkpoint: llmAdapter?.checkpoint ? {
+      path: llmAdapter.checkpoint.path,
+      configHash: llmAdapter.checkpoint.configHash,
+      compatible: llmAdapter.checkpoint.compatible,
+      entries: llmAdapter.checkpoint.size(),
+      stats: llmAdapter.checkpoint.snapshot().stats
+    } : null,
     layer0Stress
   };
 }
@@ -1071,7 +1125,21 @@ if (isMain) {
     const extArg = argValue(args, '--import-longmemeval', null);
     const maxExt = Number(argValue(args, '--max-external', 50));
     const timeoutMs = Number(argValue(args, '--timeout-ms', process.env.LLM_TIMEOUT_MS || 180000));
-    const llmAdapter = providerArg ? createLlmAdapter({ provider: providerArg, model: modelArg, timeoutMs }) : null;
+    const checkpointPath = argValue(args, '--checkpoint', process.env.LLM_CHECKPOINT_PATH || null);
+    const llmAdapter = providerArg ? createLlmAdapter({
+      provider: providerArg,
+      model: modelArg,
+      timeoutMs,
+      checkpointPath,
+      channelPolicy: process.env.LLM_CHANNEL_POLICY,
+      routing: routingArg,
+      rsiMode: rsiModeArg
+    }) : null;
+    if (llmAdapter) {
+      const requestPause = (signal) => llmAdapter.requestPause(signal);
+      process.on('SIGTERM', () => requestPause('SIGTERM'));
+      process.on('SIGINT', () => requestPause('SIGINT'));
+    }
     const report = await runRsiPressureBenchmark({
       track: trackArg,
       splitFilter: splitArg,
@@ -1099,7 +1167,10 @@ if (isMain) {
     }
 
     console.log(JSON.stringify({ ...report, rsiParetoGate: rsiGate, reportFile: path.join(REPORT_DIR, stamped) }, null, 2));
-    if (report.incomplete) process.exit(2);
+    if (report.incomplete) {
+      const kind = report.semanticTrack?.channelAbort?.kind;
+      process.exit(kind === 'pause' ? 4 : 2);
+    }
     if (rsiModeArg === 'audit' && rsiGate && !rsiGate.accept) process.exit(1);
   }
 }

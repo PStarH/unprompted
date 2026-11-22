@@ -17,8 +17,18 @@ import {
   LlmAuthError,
   LlmChannelError,
   LlmChannelAbortError,
-  isLlmChannelFailure
+  LlmChannelPauseError,
+  isLlmChannelFailure,
+  createCheckpointStore,
+  buildLlmConfigFingerprint,
+  buildLlmRequestHash,
+  parseRetryAfterMs,
+  channelRetryDelayMs,
+  resolveChannelPolicy
 } from '../eval/pressure-benchmark.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 test('deterministic exports remain available from the RSI driver path', () => {
   const split = corpusSplit(71);
@@ -340,4 +350,169 @@ test('suite stops after a channel abort and does not report a complete corpus sc
   assert.equal(report.semanticTrack.channelAbort.consecutive, 3);
   assert.ok(report.semanticTrack.attemptedScenarios < report.semanticTrack.plannedScenarios);
   assert.equal(report.layer0Stress, null);
+});
+
+test('resolveChannelPolicy defaults to fail-closed and accepts retry-backoff', () => {
+  assert.equal(resolveChannelPolicy(undefined), 'fail-closed');
+  assert.equal(resolveChannelPolicy('retry-backoff'), 'retry-backoff');
+});
+
+test('parseRetryAfterMs accepts delta seconds and HTTP dates, and delay honors Retry-After', () => {
+  assert.equal(parseRetryAfterMs('7'), 7000);
+  const now = Date.parse('2026-11-22T01:00:00Z');
+  assert.equal(parseRetryAfterMs('Sun, 22 Nov 2026 01:00:05 GMT', now), 5000);
+  const delay = channelRetryDelayMs(0, { retryAfterMs: 9000, random: () => 0, schedule: [2000] });
+  assert.equal(delay, 9000);
+  const short = channelRetryDelayMs(0, { retryAfterMs: 0, random: () => 0, schedule: [2000] });
+  assert.equal(short, 2000);
+});
+
+test('checkpoint store reuses matching config and refuses a different fingerprint', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsi-ckpt-'));
+  const file = path.join(dir, 'ckpt.json');
+  const cfgA = { model: 'hiyo-cdn/deepseek-v4.1-flash', provider: 'openai', routing: 'oracle-llm', rsiMode: 'audit', systemPrompt: 'prompt-a', maxTokens: 8192, timeoutMs: 180000 };
+  const store = createCheckpointStore(file, cfgA);
+  const hash = buildLlmRequestHash({ configHash: store.configHash, systemPrompt: 'prompt-a', userPrompt: '{"text":"hi"}', model: cfgA.model, maxTokens: 8192, jsonMode: true });
+  store.put(hash, { scenarioId: 't1.d1', eventId: 'e1', eventIndex: 0, decision: { action: 'trigger', reason: 'wrong-but-final' } });
+  const replay = createCheckpointStore(file, cfgA);
+  assert.equal(replay.compatible, true);
+  assert.equal(replay.get(hash).decision.action, 'trigger');
+  assert.equal(replay.get(hash).decision.reason, 'wrong-but-final');
+  const cfgB = { ...cfgA, systemPrompt: 'prompt-b' };
+  assert.notEqual(buildLlmConfigFingerprint(cfgA), buildLlmConfigFingerprint(cfgB));
+  const refused = createCheckpointStore(file, cfgB);
+  assert.equal(refused.compatible, false);
+  assert.equal(refused.get(hash), null);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).configHash, store.configHash);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('successful wrong model decision is checkpointed and not retried on replay', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsi-ckpt-'));
+  const file = path.join(dir, 'ckpt.json');
+  const original = globalThis.fetch;
+  let live = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    live++;
+    return Response.json({ choices: [{ message: { content: '{"action":"silent","urgent":false,"reason":"wrong-but-complete"}' } }], usage: { prompt_tokens: 4, completion_tokens: 6 } });
+  };
+  try {
+    const opts = { provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425', timeoutMs: 1000, maxRetries: 0, stream: false, checkpointPath: file, routing: 'oracle-llm', rsiMode: 'audit' };
+    const first = createLlmAdapter(opts);
+    const ev = { event: { id: 'e1', text: 'please resume Acme', senderRole: 'owner' }, signals: [], constraints: [], meta: { scenarioId: 't1.d7', eventIndex: 0 } };
+    const a = await first.route(ev);
+    assert.equal(a.action, 'silent');
+    assert.equal(a.reason, 'wrong-but-complete');
+    assert.equal(a.cached, false);
+    assert.equal(live, 1);
+    assert.equal(first.usage.liveCalls, 1);
+    assert.equal(first.usage.cacheHits, 0);
+    const second = createLlmAdapter(opts);
+    const b = await second.route(ev);
+    assert.equal(b.action, 'silent');
+    assert.equal(b.reason, 'wrong-but-complete');
+    assert.equal(b.cached, true);
+    assert.equal(live, 1);
+    assert.equal(second.usage.liveCalls, 0);
+    assert.equal(second.usage.cacheHits, 1);
+    assert.equal(second.usage.inputTokens, 0);
+    assert.equal(second.usage.outputTokens, 0);
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('retry-backoff policy retries transient 502 with backoff and does not treat a completed wrong answer as transport failure', async () => {
+  const original = globalThis.fetch;
+  const sleeps = [];
+  let n = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    n++;
+    if (n < 3) {
+      return new Response(JSON.stringify({ error: { message: 'unexpected EOF', type: 'api_error' } }), {
+        status: 502,
+        headers: { 'content-type': 'application/json', 'retry-after': '1' }
+      });
+    }
+    return Response.json({ choices: [{ message: { content: '{"action":"trigger","reason":"ok"}' } }], usage: { prompt_tokens: 2, completion_tokens: 3 } });
+  };
+  try {
+    const adapter = createLlmAdapter({
+      provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425',
+      timeoutMs: 1000, maxRetries: 0, stream: false, channelPolicy: 'retry-backoff',
+      sleep: async (ms) => { sleeps.push(ms); },
+      backoffSchedule: [50, 50, 50]
+    });
+    const decision = await adapter.route({ event: { text: 'hi', senderRole: 'teammate' }, signals: [], constraints: [] });
+    assert.equal(decision.action, 'trigger');
+    assert.ok(sleeps.length >= 2);
+    assert.ok(sleeps.every((ms) => ms >= 1000), 'Retry-After of 1s must be honored over the 50ms schedule');
+    assert.equal(adapter.usage.liveCalls, 1);
+    assert.equal(adapter.usage.transportRetries, 2);
+    assert.equal(adapter.usage.errors, 0);
+    assert.equal(adapter.channelPolicy, 'retry-backoff');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('retry-backoff policy still hard-stops on 401 and does not retry another credential', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (_url, init) => {
+    calls.push(Boolean(init?.headers?.authorization));
+    return new Response('unauthorized', { status: 401 });
+  };
+  try {
+    const adapter = createLlmAdapter({
+      provider: 'openai', model: 'dummy', apiKey: 'secret-token', baseUrl: 'http://127.0.0.1:3425',
+      timeoutMs: 1000, maxRetries: 0, stream: false, channelPolicy: 'retry-backoff',
+      sleep: async () => { throw new Error('should not sleep on 401'); }
+    });
+    await assert.rejects(() => adapter.route({ event: { text: 'hi' }, signals: [], constraints: [] }), (err) => err instanceof LlmAuthError && err.status === 401);
+    assert.equal(calls.length, 1);
+    assert.equal(adapter.usage.authFailures, 1);
+    assert.equal(adapter.usage.transportRetries, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('retry-backoff pauses after a no-progress window instead of aborting at three failures', async () => {
+  const original = globalThis.fetch;
+  let clock = 1000;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    return new Response(JSON.stringify({ error: { message: 'unexpected EOF' } }), { status: 502, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const adapter = createLlmAdapter({
+      provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425',
+      timeoutMs: 1000, maxRetries: 0, stream: false, channelPolicy: 'retry-backoff',
+      now: () => clock,
+      noProgressMs: 80,
+      sleep: async () => { clock += 50; },
+      backoffSchedule: [1, 1, 1, 1]
+    });
+    await assert.rejects(
+      () => adapter.route({ event: { text: 'hi' }, signals: [], constraints: [] }),
+      (err) => err instanceof LlmChannelPauseError && err.resumable === true
+    );
+    assert.ok(adapter.usage.transportRetries >= 1);
+    assert.equal(adapter.usage.liveCalls, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

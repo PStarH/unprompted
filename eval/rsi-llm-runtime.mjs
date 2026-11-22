@@ -1,9 +1,33 @@
 // Shared RSI / live-model LLM runtime. No secrets are logged or returned.
 import { performance } from 'node:perf_hooks';
+import {
+  LLM_CHANNEL_POLICY_FAIL_CLOSED,
+  LLM_CHANNEL_POLICY_RETRY_BACKOFF,
+  resolveChannelPolicy,
+  buildLlmConfigFingerprint,
+  buildLlmRequestHash,
+  createCheckpointStore,
+  parseRetryAfterMs,
+  channelRetryDelayMs,
+  defaultNoProgressMs
+} from './rsi-llm-checkpoint.mjs';
+
+export {
+  LLM_CHANNEL_POLICY_FAIL_CLOSED,
+  LLM_CHANNEL_POLICY_RETRY_BACKOFF,
+  resolveChannelPolicy,
+  buildLlmConfigFingerprint,
+  buildLlmRequestHash,
+  createCheckpointStore,
+  parseRetryAfterMs,
+  channelRetryDelayMs,
+  defaultNoProgressMs
+};
 
 export const RSI_CLI_FLAGS = Object.freeze([
   '--rsi-mode', '--llm-provider', '--llm-model', '--routing', '--track', '--split',
-  '--compare', '--save-baseline', '--import-longmemeval', '--max-external', '--timeout-ms'
+  '--compare', '--save-baseline', '--import-longmemeval', '--max-external', '--timeout-ms',
+  '--checkpoint'
 ]);
 
 export function isRsiCliArgs(args = []) {
@@ -39,15 +63,28 @@ export class LlmChannelAbortError extends Error {
   }
 }
 
+export class LlmChannelPauseError extends Error {
+  constructor(message, { status = 0, consecutive = 0, lastSuccessAt = null, elapsedMs = 0 } = {}) {
+    super(message);
+    this.name = 'LlmChannelPauseError';
+    this.status = status;
+    this.consecutive = consecutive;
+    this.lastSuccessAt = lastSuccessAt;
+    this.elapsedMs = elapsedMs;
+    this.resumable = true;
+  }
+}
+
 export function isLlmChannelFailure(err) {
   if (!err) return false;
-  if (err instanceof LlmChannelAbortError || err instanceof LlmChannelError) return true;
+  if (err instanceof LlmChannelAbortError || err instanceof LlmChannelError || err instanceof LlmChannelPauseError) return true;
   if (err.reasoningBudgetExhausted) return false;
   if (err instanceof LlmAuthError) return false;
   const status = Number(err.status || 0);
-  if (status === 429 || status === 408 || status === 409 || status >= 500) return true;
+  if (status === 429 || status === 408 || status === 409 || status === 499 || status >= 500) return true;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
   const msg = String(err.message || '');
-  return /econnreset|socket connection was closed|timed?\s*out|timeout|aborted|empty transport|bad gateway|overloaded|too many requests/i.test(msg);
+  return /econnreset|socket connection was closed|timed?\s*out|timeout|aborted|empty transport|bad gateway|overloaded|too many requests|unexpected eof/i.test(msg);
 }
 
 export function sanitizeErrorMessage(message, secrets = []) {
@@ -211,7 +248,13 @@ export function createLlmTransport({
   baseUrl = process.env.LLM_BASE_URL,
   timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 180_000),
   maxRetries = Number(process.env.LLM_MAX_RETRIES || 3),
-  stream = process.env.LLM_STREAM === '0' ? false : true
+  stream = process.env.LLM_STREAM === '0' ? false : true,
+  channelPolicy,
+  sleep: sleepFn = sleep,
+  now: nowFn = () => Date.now(),
+  noProgressMs = defaultNoProgressMs(),
+  pauseControl = null,
+  backoffSchedule = null
 } = {}) {
   const resolvedProvider = provider === 'magpie' ? 'openai' : provider;
   const resolvedKey = resolveLlmApiKey(resolvedProvider, apiKey);
@@ -219,7 +262,10 @@ export function createLlmTransport({
     throw new Error('Missing API key for provider "' + provider + '". Set OPENAI_API_KEY or ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY.');
   }
   const endpoint = resolveLlmEndpoint(resolvedProvider, baseUrl);
-  const usage = { calls: 0, httpAttempts: 0, retries: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, errors: 0, authFailures: 0, totalLatencyMs: 0 };
+  const usage = { calls: 0, httpAttempts: 0, retries: 0, budgetRetries: 0, transportRetries: 0, cacheHits: 0, liveCalls: 0, errors: 0, authFailures: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalLatencyMs: 0 };
+  const policy = resolveChannelPolicy(channelPolicy);
+  let lastSuccessAt = null;
+  const startedAt = nowFn();
   let jsonObjectUnsupported = false;
 
   async function once(systemPrompt, userContent, { maxTokens, useJsonObject }) {
@@ -269,6 +315,7 @@ export function createLlmTransport({
       }
       const err = new Error(sanitizeErrorMessage(message, [resolvedKey]));
       err.status = status;
+      err.retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
       if (isReasoningBudgetExhausted({ error: message })) err.reasoningBudgetExhausted = true;
       throw err;
     }
@@ -288,9 +335,31 @@ export function createLlmTransport({
     return parsed.text || '';
   }
 
+  function shouldPause(nowTs) {
+    if (pauseControl?.pauseRequested) return pauseControl.reason || 'pause_requested';
+    const anchor = lastSuccessAt == null ? startedAt : lastSuccessAt;
+    if (policy === LLM_CHANNEL_POLICY_RETRY_BACKOFF && (nowTs - anchor) >= noProgressMs) {
+      return 'no_progress';
+    }
+    return null;
+  }
+
+  async function invokeOnce(systemPrompt, userContent, { budget, jsonMode }) {
+    const useJsonObject = Boolean(jsonMode) && resolvedProvider !== 'anthropic' && !jsonObjectUnsupported;
+    try {
+      return await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject });
+    } catch (err) {
+      if (err?.retryWithoutJsonObject) {
+        return await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject: false });
+      }
+      throw err;
+    }
+  }
+
   async function callModel(systemPrompt, userContent, { jsonMode = true, maxTokens = 2048 } = {}) {
     const t0 = performance.now();
     usage.calls++;
+    usage.liveCalls++;
     let lastErr;
     let budget = Number(maxTokens) || 2048;
     const budgetCap = Number(process.env.LLM_MAX_TOKENS_CAP || 16_384);
@@ -299,27 +368,34 @@ export function createLlmTransport({
     const maxAttempts = Math.max(1, Number(maxRetries) + 1);
     let transientAttempt = 0;
     let attemptsThisCall = 0;
+    const backoffMode = policy === LLM_CHANNEL_POLICY_RETRY_BACKOFF;
     while (true) {
+      const pauseReason = shouldPause(nowFn());
+      if (pauseReason) {
+        usage.errors++;
+        usage.totalLatencyMs += performance.now() - t0;
+        const elapsed = nowFn() - (lastSuccessAt == null ? startedAt : lastSuccessAt);
+        throw new LlmChannelPauseError(
+          'Paused after ' + pauseReason + ' (elapsed ' + elapsed + 'ms since last live success)',
+          { status: Number(lastErr?.status || 0), consecutive: transientAttempt, lastSuccessAt, elapsedMs: elapsed }
+        );
+      }
       usage.httpAttempts++;
       attemptsThisCall++;
       if (attemptsThisCall > 1) usage.retries++;
       try {
-        const useJsonObject = Boolean(jsonMode) && resolvedProvider !== 'anthropic' && !jsonObjectUnsupported;
-        try {
-          const text = await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject });
-          usage.totalLatencyMs += performance.now() - t0;
-          return text;
-        } catch (err) {
-          if (err?.retryWithoutJsonObject) {
-            const text = await once(systemPrompt, userContent, { maxTokens: budget, useJsonObject: false });
-            usage.totalLatencyMs += performance.now() - t0;
-            return text;
-          }
-          throw err;
-        }
+        const text = await invokeOnce(systemPrompt, userContent, { budget, jsonMode });
+        lastSuccessAt = nowFn();
+        usage.totalLatencyMs += performance.now() - t0;
+        return text;
       } catch (err) {
         lastErr = err;
         if (err instanceof LlmAuthError) {
+          usage.errors++;
+          usage.totalLatencyMs += performance.now() - t0;
+          throw err;
+        }
+        if (err instanceof LlmChannelPauseError) {
           usage.errors++;
           usage.totalLatencyMs += performance.now() - t0;
           throw err;
@@ -328,23 +404,35 @@ export function createLlmTransport({
           budgetRetries++;
           usage.budgetRetries = (usage.budgetRetries || 0) + 1;
           budget = nextReasoningBudget(budget, budgetCap);
-          await sleep(250);
+          await sleepFn(250);
           continue;
         }
         const status = Number(err?.status || 0);
-        const retryable = !err?.reasoningBudgetExhausted && (status === 429 || status === 408 || status === 409 || status >= 500 || err?.name === 'TimeoutError' || err?.name === 'AbortError');
-        if (!retryable || transientAttempt === maxAttempts - 1) {
+        const retryable = isLlmChannelFailure(err) && !err?.reasoningBudgetExhausted;
+        if (!retryable) {
           usage.errors++;
           usage.totalLatencyMs += performance.now() - t0;
           const message = sanitizeErrorMessage(err?.message, [resolvedKey]);
-          if (retryable) throw new LlmChannelError(message, { status, attempts: transientAttempt + 1 });
           const wrapped = new Error(message);
           wrapped.status = status;
           if (err?.reasoningBudgetExhausted) wrapped.reasoningBudgetExhausted = true;
           throw wrapped;
         }
+        if (backoffMode) {
+          usage.transportRetries = (usage.transportRetries || 0) + 1;
+          const delay = channelRetryDelayMs(transientAttempt, { retryAfterMs: Number(err?.retryAfterMs || 0), schedule: backoffSchedule });
+          transientAttempt++;
+          await sleepFn(delay);
+          continue;
+        }
+        if (transientAttempt === maxAttempts - 1) {
+          usage.errors++;
+          usage.totalLatencyMs += performance.now() - t0;
+          const message = sanitizeErrorMessage(err?.message, [resolvedKey]);
+          throw new LlmChannelError(message, { status, attempts: transientAttempt + 1 });
+        }
         transientAttempt++;
-        await sleep(retryDelayMs(transientAttempt - 1));
+        await sleepFn(retryDelayMs(transientAttempt - 1));
       }
     }
   }
@@ -354,12 +442,56 @@ export function createLlmTransport({
 
 export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) {
   if (!systemPrompt || !qaPrompt) throw new Error('createLlmAdapter requires systemPrompt and qaPrompt');
-  const transport = createLlmTransport(options);
+  const pauseControl = options.pauseControl || { pauseRequested: false, reason: null };
+  const policy = resolveChannelPolicy(options.channelPolicy);
+  const maxTokens = Number(options.maxTokens || process.env.LLM_MAX_TOKENS || 2048);
+  const timeoutMs = Number(options.timeoutMs || process.env.LLM_TIMEOUT_MS || 180000);
+  const transport = createLlmTransport({ ...options, channelPolicy: policy, pauseControl });
 
   let consecutiveChannelFailures = 0;
   const channelFailLimit = Math.max(1, Number(process.env.LLM_CHANNEL_FAIL_LIMIT || 3));
+  const configHash = buildLlmConfigFingerprint({
+    model: transport.model,
+    provider: transport.provider,
+    routing: options.routing || null,
+    rsiMode: options.rsiMode || null,
+    systemPrompt,
+    maxTokens,
+    timeoutMs
+  });
+  let checkpoint = null;
+  if (options.checkpointPath) {
+    checkpoint = createCheckpointStore(options.checkpointPath, {
+      ...options,
+      model: transport.model,
+      provider: transport.provider,
+      maxTokens,
+      timeoutMs,
+      systemPrompt,
+      configHash
+    }, { now: options.now });
+    if (!checkpoint.compatible) {
+      throw new Error('LLM checkpoint is incompatible with the current model/prompt/config fingerprint; refusing to reuse it. Use a new --checkpoint path.');
+    }
+  }
 
-  async function route({ event, signals, constraints, history = [] }) {
+  function parseDecision(content, event) {
+    const match = String(content || '').match(/\{[\s\S]*\}/);
+    let parsed = {};
+    try { parsed = match ? JSON.parse(match[0]) : {}; } catch { parsed = {}; }
+    return {
+      action: parsed.action || 'silent',
+      urgent: Boolean(parsed.urgent),
+      targetEntity: parsed.targetEntity || event.entityKey || null,
+      aliases: Array.isArray(parsed.aliases) ? parsed.aliases.map(a => String(a).trim()).filter(Boolean) : [],
+      scopeTag: parsed.scopeTag ? String(parsed.scopeTag).toLowerCase().trim() : null,
+      channelScope: parsed.channelScope ? String(parsed.channelScope).toLowerCase().trim() : null,
+      expiresAtIso: typeof parsed.expiresAtIso === 'string' && Number.isFinite(Date.parse(parsed.expiresAtIso)) ? parsed.expiresAtIso : null,
+      reason: parsed.reason || 'llm_routed'
+    };
+  }
+
+  async function route({ event, signals, constraints, history = [], meta = {} } = {}) {
     const role = typeof event?.senderRole === 'string' && event.senderRole.trim() ? event.senderRole.trim() : null;
     const userPrompt = JSON.stringify({
       source: event.source,
@@ -376,35 +508,59 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
       })),
       text: String(event.text || '').slice(0, 2000)
     });
+    const requestHash = buildLlmRequestHash({
+      configHash,
+      systemPrompt,
+      userPrompt,
+      model: transport.model,
+      maxTokens,
+      jsonMode: true
+    });
+    if (checkpoint) {
+      const hit = checkpoint.get(requestHash);
+      if (hit?.decision) {
+        transport.usage.cacheHits = (transport.usage.cacheHits || 0) + 1;
+        return { ...hit.decision, cached: true, requestHash };
+      }
+    }
     try {
-      const content = await transport.callModel(systemPrompt, userPrompt, { jsonMode: true, maxTokens: Number(process.env.LLM_MAX_TOKENS || 2048) });
+      const content = await transport.callModel(systemPrompt, userPrompt, { jsonMode: true, maxTokens });
       consecutiveChannelFailures = 0;
-      const match = content.match(/\{[\s\S]*\}/);
-      const parsed = match ? JSON.parse(match[0]) : {};
-      return {
-        action: parsed.action || 'silent',
-        urgent: Boolean(parsed.urgent),
-        targetEntity: parsed.targetEntity || event.entityKey || null,
-        aliases: Array.isArray(parsed.aliases) ? parsed.aliases.map(a => String(a).trim()).filter(Boolean) : [],
-        scopeTag: parsed.scopeTag ? String(parsed.scopeTag).toLowerCase().trim() : null,
-        channelScope: parsed.channelScope ? String(parsed.channelScope).toLowerCase().trim() : null,
-        expiresAtIso: typeof parsed.expiresAtIso === 'string' && Number.isFinite(Date.parse(parsed.expiresAtIso)) ? parsed.expiresAtIso : null,
-        reason: parsed.reason || 'llm_routed'
-      };
+      const decision = parseDecision(content, event);
+      if (checkpoint) {
+        const delta = {
+          inputTokens: transport.usage.inputTokens,
+          outputTokens: transport.usage.outputTokens,
+          reasoningTokens: transport.usage.reasoningTokens
+        };
+        checkpoint.put(requestHash, {
+          scenarioId: meta.scenarioId || null,
+          eventId: event?.id || meta.eventId || null,
+          eventIndex: meta.eventIndex,
+          decision,
+          usage: delta
+        });
+      }
+      return { ...decision, cached: false, requestHash };
     } catch (err) {
-      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError) throw err;
+      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError || err instanceof LlmChannelPauseError) throw err;
       if (isLlmChannelFailure(err)) {
+        // In retry-backoff mode callModel already retried until success or pause, so a
+        // channel error here is unexpected. Fail closed rather than scoring it as silent.
         consecutiveChannelFailures++;
         const message = sanitizeErrorMessage(err.message, []);
+        if (policy === LLM_CHANNEL_POLICY_RETRY_BACKOFF) {
+          throw new LlmChannelPauseError('Channel failure escaped retry loop: ' + message, { status: Number(err.status || 0), consecutive: consecutiveChannelFailures });
+        }
         if (consecutiveChannelFailures >= channelFailLimit) {
           throw new LlmChannelAbortError(
             'Stopped after ' + consecutiveChannelFailures + ' consecutive LLM channel failures (limit ' + channelFailLimit + '): ' + message,
             { status: Number(err.status || 0), consecutive: consecutiveChannelFailures, limit: channelFailLimit }
           );
         }
-        return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + message };
+        return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + message, cached: false, requestHash };
       }
-      return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + sanitizeErrorMessage(err.message, []) };
+      return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + sanitizeErrorMessage(err.message, []), cached: false, requestHash };
     }
   }
 
@@ -412,10 +568,23 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
     try {
       return await transport.callModel(qaPrompt, JSON.stringify({ question, excerpts }), { jsonMode: false, maxTokens: 1024 });
     } catch (err) {
-      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError) throw err;
+      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError || err instanceof LlmChannelPauseError) throw err;
       return 'INSUFFICIENT_EVIDENCE';
     }
   }
 
-  return { provider: transport.provider, model: transport.model, endpoint: transport.endpoint, route, answerQa, usage: transport.usage };
+  return {
+    provider: transport.provider,
+    model: transport.model,
+    endpoint: transport.endpoint,
+    route,
+    answerQa,
+    usage: transport.usage,
+    configHash,
+    checkpoint,
+    pauseControl,
+    requestPause(reason) { pauseControl.pauseRequested = true; pauseControl.reason = reason || 'pause_requested'; },
+    shouldPause() { return Boolean(pauseControl.pauseRequested); },
+    channelPolicy: policy
+  };
 }
