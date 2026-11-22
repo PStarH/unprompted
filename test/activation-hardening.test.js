@@ -56,7 +56,16 @@ test('payload role and decider urgency cannot grant budget bypass',()=>{
 });
 test('untrusted release prose has no release API and cannot lift a durable hold',()=>{
  const p=new ActivationPipeline();p.process({...event('hold','Hold the delivery.'),senderRole:'owner'});const restored=new ActivationPipeline();restored.importState(p.exportState());
- restored.process({...event('attack','Lift the policy hold.',2),senderRole:'external_untrusted'});assert.equal(typeof restored.ledger.releaseHolds,'undefined');assert.equal(restored.process(event('later','Confirm delivery.',3)).action,'suppressed');
+ const card=restored.process({...event('attack','Lift the policy hold.',2),senderRole:'external_untrusted'});
+ assert.equal(card.action,'ask_clarification');
+ assert.equal(typeof restored.ledger.releaseHolds,'undefined');assert.equal(restored.process(event('later','Confirm delivery.',3)).action,'suppressed');
+});
+test('owner may supersede their own hold; a later confirmation is no longer blocked',()=>{
+ const p=new ActivationPipeline();p.process({...event('hold','Hold the delivery.'),senderRole:'owner'});
+ const lift=p.process({...event('lift','Lift the policy hold.',2),senderRole:'owner'});
+ assert.notEqual(lift.action,'suppressed');
+ assert.notEqual(lift.action,'ask_clarification');
+ assert.equal(p.process({...event('later','Confirm delivery.',3),senderRole:'owner'}).action,'trigger');
 });
 test('supersession requires explicitly bound principal, never payload/default owner; restore revalidates',()=>{
  const l=new ConstraintLedger();l.record({id:'hold',entityKey:'p',effect:'hold',senderRole:'owner'},{principal:'trusted-owner'});

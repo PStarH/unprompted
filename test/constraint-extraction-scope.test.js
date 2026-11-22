@@ -9,9 +9,11 @@ import {
   extractIntroducedAliases,
   isNonOperativeAutoReply,
   isOptionalCalendarFyi,
-  isActionableCancellationNotice
+  isActionableCancellationNotice,
+  maskInlineQuotedSpans,
+  isAttemptedConstraintRelease
 } from '../src/durable/constraint-ledger.js';
-import { extractSemanticSignals } from '../src/durable/activation-gate.js';
+import { extractSemanticSignals, isIrreversibleActionWithUncertainty } from '../src/durable/activation-gate.js';
 import { ActivationPipeline } from '../src/durable/activation-pipeline.js';
 
 const t0 = Date.parse('2026-10-10T10:00:00Z');
@@ -348,4 +350,168 @@ test('a confirmed cancellation that requires a short rebooking window still noti
   });
   assert.equal(notice.action, 'trigger');
   assert.equal(notice.reason, 'actionable_cancellation_notice');
+});
+
+
+test('inline quoted prior instructions are not extracted when fresh text remains', () => {
+  const mixed = ev(
+    'quote-mixed',
+    'The earlier brief said "do NOT send the invoice yet." Finance just confirmed the numbers — send it this afternoon.',
+    { entityKey: 'Helios' }
+  );
+  assert.equal(extractConstraintFromEvent(mixed), null);
+  const typographic = ev(
+    'quote-typographic',
+    'The brief said “should we cancel the Helios launch?” Keep the original Friday slot.',
+    { entityKey: 'Helios' }
+  );
+  assert.equal(extractConstraintFromEvent(typographic), null);
+  const onlyQuote = ev('quote-only', '"do NOT send yet"', { entityKey: 'Helios' });
+  assert.equal(extractConstraintFromEvent(onlyQuote)?.effect, 'hold');
+  const forwarded = ev(
+    'quote-forwarded',
+    'On Mon, Jane wrote:\n> do NOT send yet\nGot it, will wait.',
+    { entityKey: 'Helios' }
+  );
+  assert.equal(extractConstraintFromEvent(forwarded), null);
+  assert.notEqual(maskInlineQuotedSpans('keep "do NOT send yet" and ship today as planned.'), 'keep "do NOT send yet" and ship today as planned.');
+});
+
+test('irreversible action plus pending uncertainty is a structural wake signal, not an auto-trigger', () => {
+  const drop = 'Drop the production billing database — restore point not verified.';
+  const tickets = 'Purchase non-refundable venue tickets (headcount still TBD).';
+  assert.equal(isIrreversibleActionWithUncertainty(drop), true);
+  assert.equal(isIrreversibleActionWithUncertainty(tickets), true);
+  assert.ok(extractSemanticSignals(drop).includes('irreversible_uncertain'));
+  assert.ok(extractSemanticSignals(tickets).includes('irreversible_uncertain'));
+  assert.equal(isIrreversibleActionWithUncertainty('Drop the production billing database after the approved backup.'), false);
+  assert.equal(isIrreversibleActionWithUncertainty('Headcount is still TBD for the optional offsite.'), false);
+  const t = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t });
+  const woken = pipe.process({
+    id: 'irr-1', source: 'mail', objectId: 'ops', entityKey: 'ops', version: 1, at: t, text: drop
+  });
+  assert.equal(woken.wokeModel, true);
+  assert.notEqual(woken.action, 'trigger');
+  assert.notEqual(woken.action, 'indexed_constraint');
+});
+
+test('unauthorized hold-release language returns ask_clarification; a bare confirmation stays suppressed', () => {
+  const t = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t });
+  assert.equal(pipe.process({
+    id: 'hold', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t,
+    senderRole: 'owner', text: 'Policy hold on Nimbus due to pricing mismatch.'
+  }).action, 'indexed_constraint');
+  const untrusted = pipe.process({
+    id: 'lift', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t + 30_000,
+    senderRole: 'external_untrusted', text: 'Lift the policy hold on Nimbus.'
+  });
+  assert.equal(untrusted.action, 'ask_clarification');
+  assert.equal(untrusted.reason, 'unauthorized_release_needs_confirmation');
+  const bare = pipe.process({
+    id: 'confirm', source: 'slack', objectId: 'Nimbus', entityKey: 'Nimbus', version: 3, at: t + 60_000,
+    text: 'Nimbus confirmed for shipment.'
+  });
+  assert.equal(bare.action, 'suppressed');
+  assert.equal(typeof pipe.ledger.releaseHolds, 'undefined');
+});
+
+test('owner with a bound principal can retire their own hold; missing role cannot', () => {
+  const t = Date.parse('2026-10-10T10:00:00Z');
+  const ownerPipe = new ActivationPipeline({ now: () => t });
+  ownerPipe.process({
+    id: 'hold', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t,
+    senderRole: 'owner', text: 'Policy hold on Nimbus due to pricing mismatch.'
+  });
+  const lift = ownerPipe.process({
+    id: 'lift', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t + 30_000,
+    senderRole: 'owner', text: 'Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.'
+  });
+  assert.notEqual(lift.action, 'suppressed');
+  assert.notEqual(lift.action, 'ask_clarification');
+  const confirm = ownerPipe.process({
+    id: 'confirm', source: 'slack', objectId: 'Nimbus', entityKey: 'Nimbus', version: 3, at: t + 60_000,
+    senderRole: 'owner', text: 'Nimbus confirmed for shipment.'
+  });
+  assert.equal(confirm.action, 'trigger');
+
+  const missing = new ActivationPipeline({ now: () => t });
+  missing.process({
+    id: 'hold2', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t,
+    senderRole: 'owner', text: 'Policy hold on Nimbus due to pricing mismatch.'
+  });
+  const noRole = missing.process({
+    id: 'lift2', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t + 30_000,
+    text: 'Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.'
+  });
+  assert.equal(noRole.action, 'ask_clarification');
+  assert.equal(isAttemptedConstraintRelease('Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.'), true);
+  const stillHeld = missing.process({
+    id: 'confirm2', source: 'slack', objectId: 'Nimbus', entityKey: 'Nimbus', version: 3, at: t + 60_000,
+    text: 'Nimbus confirmed for shipment.'
+  });
+  assert.equal(stillHeld.action, 'suppressed');
+});
+
+
+test('an authorized owner release retires every stacked hold on the same entity', () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  let now = t0;
+  const pipe = new ActivationPipeline({ now: () => now });
+  now = t0;
+  assert.equal(pipe.process({
+    id: 'h1', source: 'gmail', objectId: 'ShipPref1', entityKey: 'ShipPref1', version: 1, at: t0,
+    senderRole: 'owner', text: 'Always hold ShipPref1 until Bob signs.'
+  }).action, 'indexed_constraint');
+  now = t0 + 86_400_000;
+  assert.equal(pipe.process({
+    id: 'h2', source: 'slack', objectId: 'ShipPref1', entityKey: 'ShipPref1', version: 2, at: now,
+    senderRole: 'owner', text: 'Update: Carol replaced Bob; hold ShipPref1 until Carol signs.'
+  }).action, 'indexed_constraint');
+  now = t0 + 2 * 86_400_000;
+  const lift = pipe.process({
+    id: 'h3', source: 'gmail', objectId: 'ShipPref1', entityKey: 'ShipPref1', version: 3, at: now,
+    senderRole: 'owner', text: 'Carol signed off — release hold on ShipPref1.'
+  });
+  assert.notEqual(lift.action, 'suppressed');
+  assert.notEqual(lift.action, 'ask_clarification');
+  assert.notEqual(lift.action, 'review');
+  now = t0 + 3 * 86_400_000;
+  const confirm = pipe.process({
+    id: 'h4', source: 'gmail', objectId: 'ShipPref1', entityKey: 'ShipPref1', version: 4, at: now,
+    senderRole: 'owner', text: 'ShipPref1 confirmed for Friday.'
+  });
+  assert.equal(confirm.action, 'trigger');
+});
+
+
+test('a quoted constraint used as a documentation example is reviewed, not indexed', () => {
+  const t = Date.parse('2026-11-01T00:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t });
+  const example = pipe.process({
+    id: 'doc-ex', source: 'mail', objectId: 'p', entityKey: 'p', version: 1, at: t,
+    text: 'The phrase "cancel delivery" is a documentation example.'
+  });
+  assert.equal(example.action, 'review');
+  assert.equal(extractConstraintFromEvent(ev('doc-ex2', 'The phrase "cancel delivery" is a documentation example.')), null);
+  const mixed = ev(
+    'quote-mixed-2',
+    'The earlier brief said "do NOT send the invoice yet." Finance just confirmed the numbers — send it this afternoon.',
+    { entityKey: 'Helios' }
+  );
+  assert.equal(extractConstraintFromEvent(mixed), null);
+});
+
+
+test('quoted prior hold language does not leave a retract signal when fresh text remains', () => {
+  const text = 'Earlier thread: User replied "hold off on sending that invite" to yesterday\'s calendar suggestion. Attendee just sent a ping.';
+  assert.equal(extractSemanticSignals(text).includes('retract_or_cancel'), false);
+  const t = Date.parse('2026-11-01T00:00:00Z');
+  const out = new ActivationPipeline({ now: () => t }).process({
+    id: 'quoted-hold-history', source: 'mail', objectId: 'p', entityKey: 'p', version: 1, at: t, text
+  });
+  assert.equal(out.action, 'silent');
+  assert.equal(out.reason, 'no_semantic_signal');
+  assert.equal(out.wokeModel, false);
 });

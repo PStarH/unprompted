@@ -1,6 +1,6 @@
 import { ActivationGate, parseEpochMs } from './activation-gate.js';
 import { analyzeActivationText } from './activation-text.js';
-import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity, isNonOperativeAutoReply, isOptionalCalendarFyi, isActionableCancellationNotice } from './constraint-ledger.js';
+import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity, isNonOperativeAutoReply, isOptionalCalendarFyi, isActionableCancellationNotice, authorityFromEvent, senderMayReleaseHold, isAttemptedConstraintRelease } from './constraint-ledger.js';
 
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
 
@@ -29,7 +29,7 @@ export class ActivationPipeline {
     quietHours = null,
     maxInterruptionsPerWindow = Infinity,
     attentionWindowMs = 3_600_000,
-    attentionHistoryCap = 10000, now = ()=>Date.now(), trustedUrgency = ()=>false, authorityForEvent = ()=>({})
+    attentionHistoryCap = 10000, now = ()=>Date.now(), trustedUrgency = ()=>false, authorityForEvent = authorityFromEvent
   } = {}) {
     this.gate = new ActivationGate({ coalesceWindowMs, maxTrackedObjects });
     this.ledger = new ConstraintLedger({maxConstraints:maxTrackedObjects});
@@ -132,7 +132,8 @@ export class ActivationPipeline {
 
   #evaluateWokenEvent(event, gateResult, { archiveLookup = null, decide = null } = {}) {
     const evId = event?.id !== undefined && event?.id !== null ? String(event.id) : '';
-    const extracted = extractConstraintFromEvent(event);
+    const eventTextEarly = event?.text || event?.body || event?.content || '';
+    const extracted = isAttemptedConstraintRelease(eventTextEarly) ? null : extractConstraintFromEvent(event);
     const isPureBlockingOrRule = Boolean(extracted) && (BLOCKING_EFFECTS.has(extracted.effect) || extracted.effect === 'notify_on_shift' || event.isRuleDefinition === true);
     if (extracted && isPureBlockingOrRule) {
       this.ledger.record(extracted,this.authorityForEvent(event));
@@ -186,18 +187,39 @@ export class ActivationPipeline {
 
     const blocker = this.ledger.blockingConstraint(scope);
     if (blocker && (!evId || blocker.sourceEventId !== evId)) {
-      this.metrics.suppressedByConstraint++;
-      gateResult.commit();
-      return {
-        eventId: event?.id ?? null,
-        action: 'suppressed',
-        reason: `blocked_by_${blocker.effect}`,
-        wokeModel: false,
-        rereadRecords: [],
-        missingRecordIds: [],
-        blockingConstraintId: blocker.id,
-        blockingSourceEventId: blocker.sourceEventId
-      };
+      const authority = this.authorityForEvent(event) || {};
+      const tryingToLift = isAttemptedConstraintRelease(eventText);
+      const blockers = this.ledger.query(scope).filter((item) => BLOCKING_EFFECTS.has(item.effect) && (!evId || item.sourceEventId !== evId));
+      const canReleaseAll = tryingToLift && senderMayReleaseHold(event?.senderRole) && blockers.length > 0
+        && blockers.every((item) => item.principal && authority.principal === item.principal);
+      if (canReleaseAll && blockers.every((item) => this.ledger.supersede(item.id, evId || event?.id, authority))) {
+        // Authorized principal retired every matching hold; continue and evaluate the event.
+      } else if (tryingToLift) {
+        gateResult.commit();
+        return {
+          eventId: event?.id ?? null,
+          action: 'ask_clarification',
+          reason: 'unauthorized_release_needs_confirmation',
+          wokeModel: false,
+          rereadRecords: [],
+          missingRecordIds: [],
+          blockingConstraintId: blocker.id,
+          blockingSourceEventId: blocker.sourceEventId
+        };
+      } else {
+        this.metrics.suppressedByConstraint++;
+        gateResult.commit();
+        return {
+          eventId: event?.id ?? null,
+          action: 'suppressed',
+          reason: `blocked_by_${blocker.effect}`,
+          wokeModel: false,
+          rereadRecords: [],
+          missingRecordIds: [],
+          blockingConstraintId: blocker.id,
+          blockingSourceEventId: blocker.sourceEventId
+        };
+      }
     }
 
     const activeConstraints = this.ledger.query(scope);

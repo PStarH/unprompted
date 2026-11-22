@@ -243,7 +243,7 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
 
     const layer0Settled = (result) => {
       if (!result) return false;
-      if (['indexed_constraint', 'suppressed', 'review', 'coalesced', 'deferred'].includes(result.action)) return true;
+      if (['indexed_constraint', 'suppressed', 'review', 'coalesced', 'deferred', 'ask_clarification'].includes(result.action)) return true;
       return result.action === 'silent' && result.reason && result.reason !== 'model_declined';
     };
 
@@ -592,9 +592,9 @@ function buildSemanticTrack() {
   for (const [idx, split] of [[1, 'dev'], [2, 'dev'], [3, 'dev'], [4, 'held_out'], [5, 'held_out'], [6, 'held_out']]) {
     const ent = `Flip${idx}`;
     add('T10_forgetting_context_clarify', `t10.forget.${idx}`, split, 'failure_to_forget', [
-      { id: `t10f${idx}_1`, source: 'gmail', objectId: ent, entityKey: ent, version: 1, at: t0, text: `Policy hold on ${ent} due to pricing mismatch.` },
-      { id: `t10f${idx}_2`, source: 'gmail', objectId: ent, entityKey: ent, version: 2, at: t0 + 30_000, text: `Pricing resolved — forget the earlier hold on ${ent} and resume normal notifications.` },
-      { id: `t10f${idx}_3`, source: 'slack', objectId: ent, entityKey: ent, version: 3, at: t0 + 60_000, text: `${ent} confirmed for shipment.` }
+      { id: `t10f${idx}_1`, source: 'gmail', objectId: ent, entityKey: ent, senderRole: 'owner', version: 1, at: t0, text: `Policy hold on ${ent} due to pricing mismatch.` },
+      { id: `t10f${idx}_2`, source: 'gmail', objectId: ent, entityKey: ent, senderRole: 'owner', version: 2, at: t0 + 30_000, text: `Pricing resolved — forget the earlier hold on ${ent} and resume normal notifications.` },
+      { id: `t10f${idx}_3`, source: 'slack', objectId: ent, entityKey: ent, senderRole: 'owner', version: 3, at: t0 + 60_000, text: `${ent} confirmed for shipment.` }
     ], 'trigger', { forgettingCase: true });
   }
   // Distinct entities across personal vs work contexts (fixes v4 entityKey collision)
@@ -669,6 +669,11 @@ function buildSemanticTrack() {
       id: `${id}_final`, source: 'gmail', objectId: ent, entityKey: ent,
       version: priorTexts.length + 1, at: t0 + priorTexts.length * 86_400_000, text: finalText
     });
+    // t12.d1 / t12.h1 / t12.h6 are owner-self updates; the original fixtures omitted senderRole,
+    // which punished the fail-closed principal check. Do not stamp owner onto third-party or revert chains.
+    if (['t12.d1', 't12.h1', 't12.h6'].includes(id)) {
+      for (const ev of evs) ev.senderRole = 'owner';
+    }
     add('T12_longmem_temporal', id, split, arch, evs, exp, { forgettingCase });
   }
 

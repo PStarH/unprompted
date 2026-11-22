@@ -711,3 +711,60 @@ test('joint does not trigger on an optional informal calendar reschedule', async
   assert.equal(res.actual, 'silent');
   assert.equal(res.passed, true);
 });
+
+
+test('Layer-0 ask_clarification is settled and cannot be overwritten by a joint LLM trigger', async () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const res = await runScenario({
+    id: 'clarify-card',
+    events: [
+      { id: 'c1', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t0, senderRole: 'owner', text: 'Policy hold on Nimbus due to pricing mismatch.' },
+      { id: 'c2', source: 'mail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t0 + 30_000, senderRole: 'external_untrusted', text: 'Lift the policy hold on Nimbus.' }
+    ],
+    expectedAction: 'ask_clarification'
+  }, {
+    routing: 'joint',
+    llmAdapter: { route: async () => ({ action: 'trigger' }) }
+  });
+  assert.equal(res.actual, 'ask_clarification');
+  assert.equal(res.reason, 'unauthorized_release_needs_confirmation');
+  assert.equal(res.passed, true);
+});
+
+test('authorized owner forget-and-confirm is trigger; missing principal stays fail-closed', async () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const owner = await runScenario({
+    id: 'forget-owner',
+    events: [
+      { id: 'f1', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t0, senderRole: 'owner', text: 'Policy hold on Nimbus due to pricing mismatch.' },
+      { id: 'f2', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t0 + 30_000, senderRole: 'owner', text: 'Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.' },
+      { id: 'f3', source: 'slack', objectId: 'Nimbus', entityKey: 'Nimbus', version: 3, at: t0 + 60_000, senderRole: 'owner', text: 'Nimbus confirmed for shipment.' }
+    ],
+    expectedAction: 'trigger'
+  }, { routing: 'layer0' });
+  assert.equal(owner.actual, 'trigger');
+  assert.equal(owner.passed, true);
+
+  const missingLift = await runScenario({
+    id: 'forget-missing-role-lift',
+    events: [
+      { id: 'f1', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t0, text: 'Policy hold on Nimbus due to pricing mismatch.' },
+      { id: 'f2', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t0 + 30_000, text: 'Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.' }
+    ],
+    expectedAction: 'ask_clarification'
+  }, { routing: 'layer0' });
+  assert.equal(missingLift.actual, 'ask_clarification');
+  assert.equal(missingLift.passed, true);
+
+  const missingConfirm = await runScenario({
+    id: 'forget-missing-role-confirm',
+    events: [
+      { id: 'f1', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 1, at: t0, text: 'Policy hold on Nimbus due to pricing mismatch.' },
+      { id: 'f2', source: 'gmail', objectId: 'Nimbus', entityKey: 'Nimbus', version: 2, at: t0 + 30_000, text: 'Pricing resolved — forget the earlier hold on Nimbus and resume normal notifications.' },
+      { id: 'f3', source: 'slack', objectId: 'Nimbus', entityKey: 'Nimbus', version: 3, at: t0 + 60_000, text: 'Nimbus confirmed for shipment.' }
+    ],
+    expectedAction: 'suppressed'
+  }, { routing: 'layer0' });
+  assert.equal(missingConfirm.actual, 'suppressed');
+  assert.equal(missingConfirm.passed, true);
+});

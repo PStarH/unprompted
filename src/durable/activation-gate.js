@@ -1,4 +1,4 @@
-import { canonicalActivationText, analyzeActivationText } from './activation-text.js';
+import { canonicalActivationText, analyzeActivationText, maskInlineQuotedSpans } from './activation-text.js';
 import crypto from 'node:crypto';
 
 const CJK_SCRIPT_RE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u;
@@ -9,6 +9,14 @@ const SEMANTIC_SIGNAL_PATTERNS = Object.freeze([
   ['standing_rule', /\b(standing\s+rule|always|never|whenever|if\s+the\s+delivery|policy\s+hold|must\s+notify)\b|规则|每当|必须通知|一律/iu],
   ['numeric_or_money', /([$€£¥]\s?\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s?(?:usd|eur|gbp|cny|rmb|%|days?|hours?|minutes?)\b|\d+\s*(?:元|万|天|小时|分钟))/iu]
 ]);
+
+const IRREVERSIBLE_ACTION_RE = /(?:\b(?:delete|drop|truncate|wipe|destroy|erase|purge)\b.{0,48}\b(?:production|prod|database|db|table|customer\s+data|accounts?)\b|\b(?:book|purchase|buy|pay|wire|transfer)\b.{0,72}\bnon-refundable\b|删除.{0,24}(?:生产|数据库|数据表|客户)|(?:预订|购买|打款|转账).{0,20}不可退)/iu;
+const UNCERTAINTY_PENDING_RE = /(?:\b(?:unverified|unconfirmed|tbd|to be (?:determined|confirmed|verified)|not (?:yet )?(?:verified|confirmed)|still unconfirmed|pending confirmation|unknown (?:schema|status|account)|restore point not verif)|待定|未验证|未确认|还没发过来|尚未确认|尚未验证)/iu;
+
+export function isIrreversibleActionWithUncertainty(text) {
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  return IRREVERSIBLE_ACTION_RE.test(fresh) && UNCERTAINTY_PENDING_RE.test(fresh);
+}
 
 function normalizeForHash(text) {
   return canonicalActivationText(text);
@@ -63,12 +71,13 @@ export function parseEpochMs(value) {
 const NEGATED_CANCEL_RE = /(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu;
 
 export function extractSemanticSignals(text) {
-  const input = analyzeActivationText(text).fresh;
+  const input = maskInlineQuotedSpans(analyzeActivationText(text).fresh);
   const scrubbed = input.replace(new RegExp(NEGATED_CANCEL_RE.source, 'giu'), ' ');
   const signals = [];
   for (const [name, re] of SEMANTIC_SIGNAL_PATTERNS) {
     if (re.test(name === 'retract_or_cancel' ? scrubbed : input)) signals.push(name);
   }
+  if (isIrreversibleActionWithUncertainty(input)) signals.push('irreversible_uncertain');
   return signals;
 }
 

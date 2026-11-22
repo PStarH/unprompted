@@ -1,5 +1,6 @@
 import { parseEpochMs } from './activation-gate.js';
-import { analyzeActivationText } from './activation-text.js';
+import { analyzeActivationText, maskInlineQuotedSpans } from './activation-text.js';
+export { maskInlineQuotedSpans };
 
 const EFFECT_PRECEDENCE = Object.freeze({
   cancel: 6,
@@ -209,6 +210,23 @@ function isPlausibleAlias(alias, entityKey) {
   return false;
 }
 
+
+export function senderMayReleaseHold(senderRole) {
+  return String(senderRole || '').trim().toLowerCase() === 'owner';
+}
+
+export function authorityFromEvent(event) {
+  const role = String(event?.senderRole || '').trim();
+  if (!role) return {};
+  return { principal: role.slice(0, 160) };
+}
+
+
+export function isAttemptedConstraintRelease(text) {
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  return /(?:\b(?:lift|release|remove|drop|forget|clear|rescind)\b.{0,48}\b(?:hold|restriction|pause|freeze)\b|\b(?:hold|restriction|pause|freeze)\b.{0,24}\b(?:lifted|released|removed|forgotten)\b|\bforget the earlier hold\b|\bresume (?:normal )?notifications\b|\bresume (?:shipping|delivery|shipment)\b|解除.{0,16}(?:暂停|限制|冻结|hold)|(?:暂停|冻结|限制).{0,16}解除|\b放行\b|恢复(?:发货|通知|发送|出货))/iu.test(fresh);
+}
+
 export function extractIntroducedAliases(text, entityKey) {
   const entity = String(entityKey || '').trim();
   if (!entity) return [];
@@ -260,7 +278,7 @@ export function isActionableCancellationNotice(text) {
 export function extractConstraintFromEvent(event) {
   const analyzed = analyzeActivationText(event?.text ?? event?.body ?? event?.content ?? '');
   if(analyzed.ambiguous) return null;
-  const text = analyzed.fresh;
+  const text = maskInlineQuotedSpans(analyzed.fresh);
   if (!text) return null;
   const targetObjectId = String(event?.targetObjectId ?? event?.objectId ?? event?.object ?? '').trim();
   const entityKey = normalizeKey(event?.entityKey ?? event?.subjectEntity ?? targetObjectId);
