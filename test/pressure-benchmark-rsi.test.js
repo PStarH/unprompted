@@ -13,7 +13,11 @@ import {
   nextReasoningBudget,
   createLlmAdapter,
   createScopedLedgerOverlay,
-  LlmAuthError
+  runRsiPressureBenchmark,
+  LlmAuthError,
+  LlmChannelError,
+  LlmChannelAbortError,
+  isLlmChannelFailure
 } from '../eval/pressure-benchmark.mjs';
 
 test('deterministic exports remain available from the RSI driver path', () => {
@@ -237,4 +241,103 @@ test('adapter treats finish_reason=length with empty visible text as a budget re
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('isLlmChannelFailure covers transport failures but not reasoning-budget or auth errors', () => {
+  assert.equal(isLlmChannelFailure(new LlmChannelError('WorkBuddy AI: ECONNRESET: socket closed', { status: 502 })), true);
+  assert.equal(isLlmChannelFailure(Object.assign(new Error('request timed out'), { status: 0 })), true);
+  assert.equal(isLlmChannelFailure(Object.assign(new Error('rate limited'), { status: 429 })), true);
+  const budget = new Error('cut at its length, the whole output spent on reasoning');
+  budget.reasoningBudgetExhausted = true;
+  budget.status = 502;
+  assert.equal(isLlmChannelFailure(budget), false);
+  assert.equal(isLlmChannelFailure(new LlmAuthError('unauthorized', { status: 401 })), false);
+});
+
+test('adapter with maxRetries=0 swallows two channel failures then aborts on the third', async () => {
+  const original = globalThis.fetch;
+  const prevLimit = process.env.LLM_CHANNEL_FAIL_LIMIT;
+  process.env.LLM_CHANNEL_FAIL_LIMIT = '3';
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    return new Response(JSON.stringify({ error: { message: 'ECONNRESET: socket closed', type: 'api_error' } }), { status: 502, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const adapter = createLlmAdapter({ provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425', timeoutMs: 1000, maxRetries: 0, stream: false });
+    const ev = { event: { text: 'hi', senderRole: 'teammate' }, signals: [], constraints: [] };
+    const first = await adapter.route(ev);
+    assert.equal(first.action, 'silent');
+    assert.match(first.reason, /llm_error:.*ECONNRESET/);
+    const second = await adapter.route(ev);
+    assert.equal(second.action, 'silent');
+    await assert.rejects(() => adapter.route(ev), (err) => err instanceof LlmChannelAbortError && err.consecutive === 3 && err.limit === 3 && err.status === 502);
+    assert.equal(adapter.usage.errors, 3);
+    assert.equal(adapter.usage.retries, 0);
+  } finally {
+    globalThis.fetch = original;
+    if (prevLimit === undefined) delete process.env.LLM_CHANNEL_FAIL_LIMIT;
+    else process.env.LLM_CHANNEL_FAIL_LIMIT = prevLimit;
+  }
+});
+
+test('a successful route resets the consecutive channel-failure counter', async () => {
+  const original = globalThis.fetch;
+  const prevLimit = process.env.LLM_CHANNEL_FAIL_LIMIT;
+  process.env.LLM_CHANNEL_FAIL_LIMIT = '3';
+  let n = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.response_format?.type === 'json_object') {
+      return new Response('response_format json_object is not supported', { status: 400 });
+    }
+    n++;
+    if (n === 3) {
+      return Response.json({ choices: [{ message: { content: '{"action":"silent","urgent":false,"reason":"ok"}' } }] });
+    }
+    return new Response(JSON.stringify({ error: { message: 'ECONNRESET: socket closed', type: 'api_error' } }), { status: 502, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const adapter = createLlmAdapter({ provider: 'openai', model: 'dummy', apiKey: 'k', baseUrl: 'http://127.0.0.1:3425', timeoutMs: 1000, maxRetries: 0, stream: false });
+    const ev = { event: { text: 'hi', senderRole: 'teammate' }, signals: [], constraints: [] };
+    assert.equal((await adapter.route(ev)).action, 'silent');
+    assert.equal((await adapter.route(ev)).action, 'silent');
+    assert.equal((await adapter.route(ev)).reason, 'ok');
+    const fourth = await adapter.route(ev);
+    assert.match(fourth.reason, /llm_error:.*ECONNRESET/);
+    const fifth = await adapter.route(ev);
+    assert.match(fifth.reason, /llm_error:.*ECONNRESET/);
+    // Counter was reset by the success; two more failures must not abort.
+    assert.equal(fifth.action, 'silent');
+  } finally {
+    globalThis.fetch = original;
+    if (prevLimit === undefined) delete process.env.LLM_CHANNEL_FAIL_LIMIT;
+    else process.env.LLM_CHANNEL_FAIL_LIMIT = prevLimit;
+  }
+});
+
+test('suite stops after a channel abort and does not report a complete corpus score', async () => {
+  let n = 0;
+  const adapter = {
+    provider: 'openai',
+    model: 'dummy',
+    endpoint: 'http://127.0.0.1:3425/v1/chat/completions',
+    usage: { calls: 0, errors: 0, retries: 0, inputTokens: 0, outputTokens: 0 },
+    async route() {
+      n++;
+      if (n >= 3) throw new LlmChannelAbortError('Stopped after 3 consecutive LLM channel failures', { status: 502, consecutive: 3, limit: 3 });
+      return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:502' };
+    },
+    async answerQa() { return 'INSUFFICIENT_EVIDENCE'; }
+  };
+  const report = await runRsiPressureBenchmark({ track: 'llm', rsiMode: 'dev', routing: 'oracle-llm', llmAdapter: adapter });
+  assert.equal(report.incomplete, true);
+  assert.equal(report.semanticTrack.accuracyPct, null);
+  assert.equal(report.semanticTrack.incomplete, true);
+  assert.ok(report.semanticTrack.provisionalAccuracyPct !== null);
+  assert.equal(report.semanticTrack.channelAbort.consecutive, 3);
+  assert.ok(report.semanticTrack.attemptedScenarios < report.semanticTrack.plannedScenarios);
+  assert.equal(report.layer0Stress, null);
 });

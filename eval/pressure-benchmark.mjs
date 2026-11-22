@@ -52,6 +52,7 @@ import { planningContextManifest } from '../src/durable/planning-context.js';
 import {
   isRsiCliArgs,
   LlmAuthError,
+  LlmChannelAbortError,
   createLlmAdapter as createLlmAdapterFromRuntime
 } from './rsi-llm-runtime.mjs';
 export {
@@ -67,6 +68,8 @@ export {
   isRsiCliArgs,
   LlmAuthError,
   LlmChannelError,
+  LlmChannelAbortError,
+  isLlmChannelFailure,
   resolveLlmApiKey,
   resolveLlmEndpoint,
   senderMayReleaseHold,
@@ -907,9 +910,25 @@ export async function runRsiPressureBenchmark({
     let forgetTotal = 0, forgetPass = 0;
     let groundingViolations = 0, trustBoundaryViolations = 0, layer0SkippedLlm = 0;
     const failures = [];
+    let channelAbort = null;
 
     for (const sc of scenarios) {
-      const res = await runScenario(sc, { llmAdapter, routing });
+      let res;
+      try {
+        res = await runScenario(sc, { llmAdapter, routing });
+      } catch (err) {
+        if (err instanceof LlmChannelAbortError) {
+          channelAbort = {
+            atScenarioId: sc.id,
+            consecutive: err.consecutive,
+            limit: err.limit,
+            status: err.status,
+            message: err.message
+          };
+          break;
+        }
+        throw err;
+      }
       if (!byTier.has(sc.tier)) byTier.set(sc.tier, { tier: sc.tier, total: 0, passed: 0, devT: 0, devP: 0, hoT: 0, hoP: 0 });
       const b = byTier.get(sc.tier);
       b.total++;
@@ -936,7 +955,10 @@ export async function runRsiPressureBenchmark({
       }
     }
 
-    const accuracyPct = scenarios.length ? Number(((passed / scenarios.length) * 100).toFixed(1)) : 0;
+    const attempted = devT + hoT;
+    const incomplete = Boolean(channelAbort);
+    const denom = incomplete ? attempted : scenarios.length;
+    const accuracyPct = denom ? Number(((passed / denom) * 100).toFixed(1)) : 0;
     const fdrPct = (tp + fp) > 0 ? Number(((fp / (tp + fp)) * 100).toFixed(1)) : 0;
     const mnrPct = expPos > 0 ? Number(((fn / expPos) * 100).toFixed(1)) : 0;
     const faa = forgetTotal > 0 ? forgetPass / forgetTotal : 1;
@@ -946,9 +968,14 @@ export async function runRsiPressureBenchmark({
     const overfitGapPct = (devScorePct !== null && heldOutScorePct !== null) ? Number((devScorePct - heldOutScorePct).toFixed(1)) : null;
 
     semanticReport = {
-      totalScenarios: scenarios.length,
+      incomplete,
+      plannedScenarios: scenarios.length,
+      attemptedScenarios: attempted,
+      totalScenarios: incomplete ? attempted : scenarios.length,
       totalPassed: passed,
-      accuracyPct,
+      accuracyPct: incomplete ? null : accuracyPct,
+      provisionalAccuracyPct: incomplete ? accuracyPct : null,
+      channelAbort,
       fdrPct,
       mnrPct,
       famaPct,
@@ -971,8 +998,9 @@ export async function runRsiPressureBenchmark({
     };
   }
 
-  const externalQa = externalPath ? await runExternalQaTrack(externalPath, { maxItems: maxExternal, llmAdapter }) : null;
-  const layer0Stress = (track === 'all' || track === 'layer0') ? runLayer0StressTrack() : null;
+  const aborted = Boolean(semanticReport?.channelAbort || semanticReport?.incomplete);
+  const externalQa = (!aborted && externalPath) ? await runExternalQaTrack(externalPath, { maxItems: maxExternal, llmAdapter }) : null;
+  const layer0Stress = (!aborted && (track === 'all' || track === 'layer0')) ? runLayer0StressTrack() : null;
 
   return {
     benchmark: 'unprompted-pressure-v5.1-rsi',
@@ -982,6 +1010,7 @@ export async function runRsiPressureBenchmark({
     track,
     splitFilter: effectiveSplit,
     timestamp: new Date().toISOString(),
+    incomplete: aborted,
     semanticTrack: semanticReport,
     externalQaTrack: externalQa,
     llmUsage: llmAdapter ? llmAdapter.usage : null,
@@ -1070,6 +1099,7 @@ if (isMain) {
     }
 
     console.log(JSON.stringify({ ...report, rsiParetoGate: rsiGate, reportFile: path.join(REPORT_DIR, stamped) }, null, 2));
+    if (report.incomplete) process.exit(2);
     if (rsiModeArg === 'audit' && rsiGate && !rsiGate.accept) process.exit(1);
   }
 }

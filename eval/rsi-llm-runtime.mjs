@@ -28,6 +28,28 @@ export class LlmChannelError extends Error {
   }
 }
 
+export class LlmChannelAbortError extends Error {
+  constructor(message, { status = 0, consecutive = 0, limit = 0 } = {}) {
+    super(message);
+    this.name = 'LlmChannelAbortError';
+    this.status = status;
+    this.consecutive = consecutive;
+    this.limit = limit;
+    this.failClosed = true;
+  }
+}
+
+export function isLlmChannelFailure(err) {
+  if (!err) return false;
+  if (err instanceof LlmChannelAbortError || err instanceof LlmChannelError) return true;
+  if (err.reasoningBudgetExhausted) return false;
+  if (err instanceof LlmAuthError) return false;
+  const status = Number(err.status || 0);
+  if (status === 429 || status === 408 || status === 409 || status >= 500) return true;
+  const msg = String(err.message || '');
+  return /econnreset|socket connection was closed|timed?\s*out|timeout|aborted|empty transport|bad gateway|overloaded|too many requests/i.test(msg);
+}
+
 export function sanitizeErrorMessage(message, secrets = []) {
   let text = String(message || 'llm_error');
   for (const secret of secrets) {
@@ -334,6 +356,9 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
   if (!systemPrompt || !qaPrompt) throw new Error('createLlmAdapter requires systemPrompt and qaPrompt');
   const transport = createLlmTransport(options);
 
+  let consecutiveChannelFailures = 0;
+  const channelFailLimit = Math.max(1, Number(process.env.LLM_CHANNEL_FAIL_LIMIT || 3));
+
   async function route({ event, signals, constraints, history = [] }) {
     const role = typeof event?.senderRole === 'string' && event.senderRole.trim() ? event.senderRole.trim() : null;
     const userPrompt = JSON.stringify({
@@ -353,6 +378,7 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
     });
     try {
       const content = await transport.callModel(systemPrompt, userPrompt, { jsonMode: true, maxTokens: Number(process.env.LLM_MAX_TOKENS || 2048) });
+      consecutiveChannelFailures = 0;
       const match = content.match(/\{[\s\S]*\}/);
       const parsed = match ? JSON.parse(match[0]) : {};
       return {
@@ -366,7 +392,18 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
         reason: parsed.reason || 'llm_routed'
       };
     } catch (err) {
-      if (err instanceof LlmAuthError) throw err;
+      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError) throw err;
+      if (isLlmChannelFailure(err)) {
+        consecutiveChannelFailures++;
+        const message = sanitizeErrorMessage(err.message, []);
+        if (consecutiveChannelFailures >= channelFailLimit) {
+          throw new LlmChannelAbortError(
+            'Stopped after ' + consecutiveChannelFailures + ' consecutive LLM channel failures (limit ' + channelFailLimit + '): ' + message,
+            { status: Number(err.status || 0), consecutive: consecutiveChannelFailures, limit: channelFailLimit }
+          );
+        }
+        return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + message };
+      }
       return { action: 'silent', urgent: false, targetEntity: null, aliases: [], scopeTag: null, channelScope: null, expiresAtIso: null, reason: 'llm_error:' + sanitizeErrorMessage(err.message, []) };
     }
   }
@@ -375,7 +412,7 @@ export function createLlmAdapter(options = {}, { systemPrompt, qaPrompt } = {}) 
     try {
       return await transport.callModel(qaPrompt, JSON.stringify({ question, excerpts }), { jsonMode: false, maxTokens: 1024 });
     } catch (err) {
-      if (err instanceof LlmAuthError) throw err;
+      if (err instanceof LlmAuthError || err instanceof LlmChannelAbortError) throw err;
       return 'INSUFFICIENT_EVIDENCE';
     }
   }
