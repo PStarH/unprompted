@@ -104,7 +104,8 @@ child.stderr.on('data', chunk => { log += chunk.toString(); });
 
 try {
   let health = null;
-  const deadline = Date.now() + 15_000;
+  // Cold start of the bundled Node runtime can take over a minute on a constrained volume.
+  const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     if (child.exitCode != null) throw new Error(`Bundled server exited early (${child.exitCode}): ${log}`);
     const serverLog = path.join(tempDir, 'config', 'server.log');
