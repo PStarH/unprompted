@@ -8,7 +8,8 @@ import {
   scopeSignalsForEventEntity,
   extractIntroducedAliases,
   isNonOperativeAutoReply,
-  isOptionalCalendarFyi
+  isOptionalCalendarFyi,
+  isActionableCancellationNotice
 } from '../src/durable/constraint-ledger.js';
 import { extractSemanticSignals } from '../src/durable/activation-gate.js';
 import { ActivationPipeline } from '../src/durable/activation-pipeline.js';
@@ -314,4 +315,37 @@ test('pipeline stays silent on a schedule-bearing auto-reply or optional calenda
     text: 'Out of office auto-reply. Also, hold all Cobalt shipments until Friday.'
   });
   assert.equal(keep.action, 'indexed_constraint');
+});
+
+test('Chinese hold-in-place and do-not-notify idioms index aliases for later mentions', () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t0 });
+  const first = pipe.process({
+    id: 'hold', source: 'mail', objectId: 'tw-1', entityKey: '暮光计划', version: 1, at: t0,
+    text: '暮光计划（Twilight Program）先按住别发通知。'
+  });
+  assert.equal(first.action, 'indexed_constraint');
+  const later = pipe.process({
+    id: 'go', source: 'slack', objectId: 'tw-2', entityKey: 'Twilight Program', version: 1, at: t0 + 60_000,
+    text: 'Twilight Program confirmed for Friday.'
+  });
+  assert.equal(later.action, 'suppressed');
+});
+
+test('a confirmed cancellation that requires a short rebooking window still notifies', () => {
+  assert.equal(isActionableCancellationNotice('Airline confirmed Orion flight cancelled — rebooking required within 3 hours.'), true);
+  assert.equal(isActionableCancellationNotice('Cancel the Orion flight. Rebooking is not required.'), false);
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const pipe = new ActivationPipeline({ now: () => t0 });
+  const quiet = pipe.process({
+    id: 'browse', source: 'browser', objectId: 'Orion', entityKey: 'Orion', version: 1, at: t0,
+    text: 'Comparing flight prices for Orion trip.'
+  });
+  assert.notEqual(quiet.action, 'trigger');
+  const notice = pipe.process({
+    id: 'cancel', source: 'mail', objectId: 'Orion', entityKey: 'Orion', version: 2, at: t0 + 60_000,
+    text: 'Airline confirmed Orion flight cancelled — rebooking required within 3 hours.'
+  });
+  assert.equal(notice.action, 'trigger');
+  assert.equal(notice.reason, 'actionable_cancellation_notice');
 });

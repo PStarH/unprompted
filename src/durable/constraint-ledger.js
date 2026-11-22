@@ -38,8 +38,8 @@ function splitOperativeClauses(text) {
 const CANCEL_RE = /(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|取消|中止)/iu;
 const NEGATED_CANCEL_RE = /(?:\b(?:not|don't|never)\s+(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?)\b|不要(?:取消|中止)|别(?:取消|中止)|勿(?:取消|中止))/iu;
 const RETRACT_RE = /(?:\b(?:retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?)\b|撤回|撤销)/iu;
-const BASE_HOLD_RE = /(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款))/iu;
-const EFFECT_RE = /(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?|retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?|policy\s+hold|pause(?:d|s|ing)?|hold|freeze)\b|取消|中止|撤回|撤销|暂停|停止|冻结|冻住|搁置)/iu;
+const BASE_HOLD_RE = /(?:\b(?:policy\s+hold|pause\s+(?:all|the|rollout|confirmation)|hold\s+(?:the|all)|(?:do\s+not|don't)\s+(?:confirm|book|send|prepare|ship|pay|merge|publish))\b|暂停|停止|不要(?:确认|发送|预订|付款)|不要发(?:送)?通知|别发(?:送)?通知|先按住)/iu;
+const EFFECT_RE = /(?:\b(?:cancel(?:led|ed|ing)?|abort(?:ed|ing)?|retract(?:ed|ing)?|withdraw(?:n|ing)?|revoke(?:d)?|policy\s+hold|pause(?:d|s|ing)?|hold|freeze)\b|取消|中止|撤回|撤销|暂停|停止|冻结|冻住|搁置|先按住|别发(?:送)?通知)/iu;
 
 function entityPattern(entityKey) {
   const entity = String(entityKey || '').trim();
@@ -56,8 +56,8 @@ function hasAnchoredHoldLanguage(text, entityKey) {
     new RegExp(`\\bput(?:ting)?\\s+${ent}\\s+on\\s+ice\\b`, 'iu'),
     new RegExp(`\\bhold\\s+off\\s+(?:on\\s+)?${ent}\\b`, 'iu'),
     new RegExp(`\\bpull(?:ing)?\\s+the\\s+plug\\s+on\\s+${ent}\\b`, 'iu'),
-    new RegExp(`(?:搁置|冻结|冻住).{0,12}${ent}`, 'iu'),
-    new RegExp(`${ent}.{0,12}(?:搁置|冻结|冻住)`, 'iu')
+    new RegExp(`(?:搁置|冻结|冻住|先按住|别发(?:送)?通知).{0,40}${ent}`, 'iu'),
+    new RegExp(`${ent}.{0,40}(?:搁置|冻结|冻住|先按住|别发(?:送)?通知)`, 'iu')
   ];
   return patterns.some((re) => re.test(text));
 }
@@ -247,6 +247,14 @@ export function isOptionalCalendarFyi(text) {
   if (!informal) return false;
   const operational = /\b(deliver(?:y|ed)?|shipment|launch|invoice|payout|cutover|approval|confirm(?:ed)?)\b|发货|上线|交付/iu.test(fresh);
   return !operational;
+}
+
+export function isActionableCancellationNotice(text) {
+  const fresh = analyzeActivationText(text ?? '').fresh || String(text ?? '');
+  const cancelled = /\b(?:flight|booking|reservation|ticket)\s+cancelled\b|(?:航班|机票|预订).{0,12}(?:已)?取消/iu.test(fresh);
+  const rebook = /\brebooking required\b|\bmust rebook\b|需(?:要)?重新预[订订]|限\s*\d+\s*小时内/iu.test(fresh);
+  const windowed = /\bwithin\s+\d+\s+hours?\b|\d+\s+hours?\s+(?:to\s+)?rebook|小时内/iu.test(fresh);
+  return cancelled && rebook && windowed;
 }
 
 export function extractConstraintFromEvent(event) {

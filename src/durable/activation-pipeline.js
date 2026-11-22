@@ -1,6 +1,6 @@
 import { ActivationGate, parseEpochMs } from './activation-gate.js';
 import { analyzeActivationText } from './activation-text.js';
-import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity, isNonOperativeAutoReply, isOptionalCalendarFyi } from './constraint-ledger.js';
+import { ConstraintLedger, extractConstraintFromEvent, scopeSignalsForEventEntity, isNonOperativeAutoReply, isOptionalCalendarFyi, isActionableCancellationNotice } from './constraint-ledger.js';
 
 const BLOCKING_EFFECTS = new Set(['cancel', 'retract', 'hold']);
 
@@ -137,6 +137,19 @@ export class ActivationPipeline {
     if (extracted && isPureBlockingOrRule) {
       this.ledger.record(extracted,this.authorityForEvent(event));
       this.metrics.constraintsRecorded++;
+      const eventText = event?.text || event?.body || event?.content || '';
+      if (extracted.effect === 'cancel' && isActionableCancellationNotice(eventText)) {
+        gateResult.commit();
+        return {
+          eventId: event?.id ?? null,
+          action: 'trigger',
+          reason: 'actionable_cancellation_notice',
+          wokeModel: false,
+          rereadRecords: [],
+          missingRecordIds: [],
+          blockingConstraintId: extracted.id
+        };
+      }
       gateResult.commit();
       return {
         eventId: event?.id ?? null,
