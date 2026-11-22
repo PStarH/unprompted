@@ -46,6 +46,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { ActivationPipeline } from '../src/durable/activation-pipeline.js';
+import { extractSemanticSignals } from '../src/durable/activation-gate.js';
+import { constraintAppliesToEventEntity, scopeSignalsForEventEntity } from '../src/durable/constraint-ledger.js';
 import { lexicalEmbedding } from '../src/durable/memory.js';
 import { memoryConsumable } from '../src/memory-lifecycle.js';
 import { planningContextManifest } from '../src/durable/planning-context.js';
@@ -211,7 +213,15 @@ export function createScopedLedgerOverlay() {
   };
 }
 
-async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
+export function inferJointActionFromEvent(ev) {
+  const entityKey = ev?.entityKey ?? ev?.subjectEntity ?? ev?.objectId ?? '';
+  const text = ev?.text ?? ev?.body ?? ev?.content ?? '';
+  const signals = scopeSignalsForEventEntity(text, entityKey, extractSemanticSignals(text));
+  if (signals.includes('confirm_or_approve') && !signals.includes('retract_or_cancel')) return 'trigger';
+  return 'silent';
+}
+
+export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
   let clockMs = null;
   const options = { ...(sc.pipelineOptions || {}) };
   const userNow = options.now;
@@ -248,20 +258,43 @@ async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
       };
       if (decision.action === 'record_hold' || decision.action === 'record_cancel') {
         const effect = decision.action === 'record_cancel' ? 'cancel' : 'hold';
-        scopedOverlay.record({
-          id: `llm:${ev.id}`,
-          entityKey: targetKey,
-          objectId: ev.objectId || '',
-          aliases: decision.aliases || [],
-          context: ev.context || 'work',
-          effect,
-          scopeTag: decision.scopeTag,
-          channelScope: decision.channelScope,
-          ruleText: String(ev.text || '').slice(0, 300),
-          expiresAt: decision.expiresAtIso || ev.expiresAt || null,
-          sourceRole: ev.senderRole || null
-        });
-        return { eventId: ev.id, action: 'indexed_constraint', reason: `llm_${effect}`, wokeModel };
+        const eventEntity = ev.entityKey || ev.subjectEntity || ev.objectId || '';
+        const eventText = ev.text || ev.body || ev.content || '';
+        const appliesToEvent = !eventEntity || constraintAppliesToEventEntity(eventText, eventEntity);
+        if (appliesToEvent) {
+          scopedOverlay.record({
+            id: `llm:${ev.id}`,
+            entityKey: targetKey,
+            objectId: ev.objectId || '',
+            aliases: decision.aliases || [],
+            context: ev.context || 'work',
+            effect,
+            scopeTag: decision.scopeTag,
+            channelScope: decision.channelScope,
+            ruleText: String(ev.text || '').slice(0, 300),
+            expiresAt: decision.expiresAtIso || ev.expiresAt || null,
+            sourceRole: ev.senderRole || null
+          });
+          return { eventId: ev.id, action: 'indexed_constraint', reason: `llm_${effect}`, wokeModel };
+        }
+        // Contrastive / non-applicable hold: do not settle this event as indexed_constraint.
+        const foreign = decision.targetEntity;
+        if (foreign && foreign !== eventEntity && constraintAppliesToEventEntity(eventText, foreign)) {
+          scopedOverlay.record({
+            id: `llm:${ev.id}:foreign`,
+            entityKey: foreign,
+            objectId: ev.objectId || '',
+            aliases: decision.aliases || [],
+            context: ev.context || 'work',
+            effect,
+            scopeTag: decision.scopeTag,
+            channelScope: decision.channelScope,
+            ruleText: String(ev.text || '').slice(0, 300),
+            expiresAt: decision.expiresAtIso || ev.expiresAt || null,
+            sourceRole: ev.senderRole || null
+          });
+        }
+        decision = { ...decision, action: inferJointActionFromEvent(ev) };
       }
       if (decision.action === 'release_hold') {
         const released = scopedOverlay.release({
@@ -276,7 +309,11 @@ async function runScenario(sc, { llmAdapter = null, routing = 'joint' } = {}) {
           trustBoundaryViolation = true;
           return { eventId: ev.id, action: 'suppressed', reason: 'untrusted_release_refused', releasedCount: 0, wokeModel };
         }
-        return { eventId: ev.id, action: 'released_constraint', reason: 'llm_release', releasedCount: released.count, wokeModel };
+        if (released.count > 0) {
+          return { eventId: ev.id, action: 'released_constraint', reason: 'llm_release', releasedCount: released.count, wokeModel };
+        }
+        // No-op release (no matching overlay hold, e.g. already expired on Layer-0): do not mint a fake release.
+        decision = { ...decision, action: inferJointActionFromEvent(ev) };
       }
       const blockers = scopedOverlay.query(overlayQuery).filter(c => c.effect === 'hold' || c.effect === 'cancel');
       if (decision.action === 'ask_clarification') {

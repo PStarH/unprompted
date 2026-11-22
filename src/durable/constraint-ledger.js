@@ -89,6 +89,7 @@ function entityOnlyInHeading(text, entityKey) {
 export function constraintAppliesToEventEntity(text, entityKey) {
   const entity = normalizeKey(entityKey);
   if (!entity) return true;
+  text = analyzeActivationText(text ?? '').fresh || String(text ?? '');
   if (entityOnlyInHeading(text, entityKey)) return false;
   if (isRejectedOrHypotheticalMention(text) && !/(?:\b(?:cancel|pause|hold|freeze)\s+(?:it|this|that)\s+now\b|立即(?:取消|暂停))/iu.test(text)) {
     // A rejected or merely proposed constraint does not bind the live entity.

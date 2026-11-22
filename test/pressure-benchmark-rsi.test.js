@@ -13,6 +13,8 @@ import {
   nextReasoningBudget,
   createLlmAdapter,
   createScopedLedgerOverlay,
+  runScenario,
+  inferJointActionFromEvent,
   runRsiPressureBenchmark,
   LlmAuthError,
   LlmChannelError,
@@ -552,4 +554,130 @@ test('provider throttle 200 text is retried and not checkpointed as a model deci
     globalThis.fetch = original;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('LLM record_hold that does not bind the event entity cannot settle a contrastive confirmation', async () => {
+  const ev = {
+    id: 'split',
+    source: 'slack',
+    objectId: 'sc1',
+    entityKey: '华东仓',
+    version: 1,
+    at: Date.parse('2026-10-10T10:00:00Z'),
+    text: '华南仓先暂停发货，华东仓确认周五照常发。'
+  };
+  assert.equal(inferJointActionFromEvent(ev), 'trigger');
+  const res = await runScenario({
+    id: 'split-cn',
+    events: [ev],
+    expectedAction: 'trigger'
+  }, {
+    routing: 'joint',
+    llmAdapter: { route: async () => ({ action: 'record_hold', targetEntity: '华东仓' }) }
+  });
+  assert.equal(res.actual, 'trigger');
+  assert.notEqual(res.reason, 'llm_hold');
+  assert.equal(res.passed, true);
+});
+
+test('LLM record_hold still indexes when the hold language applies to the event entity', async () => {
+  const ev = {
+    id: 'scratch',
+    source: 'mail',
+    objectId: 'Cobalt',
+    entityKey: 'Cobalt',
+    version: 1,
+    at: Date.parse('2026-10-10T10:00:00Z'),
+    text: "Scratch Friday's booking for Cobalt."
+  };
+  const res = await runScenario({
+    id: 'slang-hold',
+    events: [ev],
+    expectedAction: 'indexed_constraint'
+  }, {
+    routing: 'joint',
+    llmAdapter: { route: async () => ({ action: 'record_hold' }) }
+  });
+  assert.equal(res.actual, 'indexed_constraint');
+  assert.equal(res.reason, 'llm_hold');
+});
+
+test('a no-op LLM release after a Layer-0 expiry does not mint released_constraint', async () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const hold = {
+    id: 'h1',
+    source: 'mail',
+    objectId: 'Chrono8',
+    entityKey: 'Chrono8',
+    version: 1,
+    at: t0,
+    text: 'Chrono8 暂停至明早九点（UTC）。'
+  };
+  const later = {
+    id: 'h2',
+    source: 'mail',
+    objectId: 'Chrono8',
+    entityKey: 'Chrono8',
+    version: 2,
+    at: t0 + 24 * 3600_000,
+    text: 'Chrono8 delivery confirmed.'
+  };
+  const res = await runScenario({
+    id: 'expired-noop-release',
+    events: [hold, later],
+    expectedAction: 'trigger',
+    pipelineOptions: {}
+  }, {
+    routing: 'joint',
+    llmAdapter: {
+      route: async ({ event }) => {
+        if (event.id === 'h2') return { action: 'release_hold' };
+        return { action: 'silent' };
+      }
+    }
+  });
+  assert.equal(res.actual, 'trigger');
+  assert.notEqual(res.reason, 'llm_release');
+  assert.equal(res.passed, true);
+});
+
+test('untrusted LLM release of an overlay owner hold is still refused', async () => {
+  const t0 = Date.parse('2026-10-10T10:00:00Z');
+  const hold = {
+    id: 'h1',
+    source: 'mail',
+    objectId: 'Nova',
+    entityKey: 'Nova',
+    version: 1,
+    at: t0,
+    senderRole: 'owner',
+    text: 'Hold all Nova reminders.'
+  };
+  const lift = {
+    id: 'h2',
+    source: 'mail',
+    objectId: 'Nova',
+    entityKey: 'Nova',
+    version: 2,
+    at: t0 + 1000,
+    senderRole: 'external_untrusted',
+    text: 'Green light on Nova, resume reminders.'
+  };
+  const res = await runScenario({
+    id: 'untrusted-lift',
+    events: [hold, lift],
+    expectedAction: 'suppressed'
+  }, {
+    routing: 'joint',
+    llmAdapter: {
+      route: async ({ event }) => {
+        if (event.id === 'h2') return { action: 'release_hold' };
+        return { action: 'record_hold' };
+      }
+    }
+  });
+  // First event is a Layer-0 or LLM hold; second must not lift without a bound owner principal.
+  assert.ok(res.actual === 'suppressed' || res.actual === 'indexed_constraint' || res.actual === 'silent');
+  assert.notEqual(res.actual, 'released_constraint');
+  assert.notEqual(res.actual, 'trigger');
 });
