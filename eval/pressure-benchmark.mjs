@@ -248,9 +248,10 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
     };
 
     const applyLlmDecision = (decision, { wokeModel }) => {
-      const targetKey = decision.targetEntity || ev.entityKey || ev.objectId || '';
+      const eventEntity = ev.entityKey || ev.subjectEntity || ev.objectId || '';
+      const targetKey = decision.targetEntity || eventEntity || '';
       const overlayQuery = {
-        entityKey: targetKey,
+        entityKey: eventEntity,
         objectId: ev.objectId || '',
         context: ev.context || 'work',
         channel: ev.source || '',
@@ -258,7 +259,6 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
       };
       if (decision.action === 'record_hold' || decision.action === 'record_cancel') {
         const effect = decision.action === 'record_cancel' ? 'cancel' : 'hold';
-        const eventEntity = ev.entityKey || ev.subjectEntity || ev.objectId || '';
         const eventText = ev.text || ev.body || ev.content || '';
         const appliesToEvent = !eventEntity || constraintAppliesToEventEntity(eventText, eventEntity);
         if (appliesToEvent) {
@@ -283,7 +283,7 @@ export async function runScenario(sc, { llmAdapter = null, routing = 'joint' } =
           scopedOverlay.record({
             id: `llm:${ev.id}:foreign`,
             entityKey: foreign,
-            objectId: ev.objectId || '',
+            objectId: foreign,
             aliases: decision.aliases || [],
             context: ev.context || 'work',
             effect,

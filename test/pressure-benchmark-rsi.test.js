@@ -573,10 +573,11 @@ test('LLM record_hold that does not bind the event entity cannot settle a contra
     expectedAction: 'trigger'
   }, {
     routing: 'joint',
-    llmAdapter: { route: async () => ({ action: 'record_hold', targetEntity: '华东仓' }) }
+    llmAdapter: { route: async () => ({ action: 'record_hold', targetEntity: '华南仓' }) }
   });
   assert.equal(res.actual, 'trigger');
   assert.notEqual(res.reason, 'llm_hold');
+  assert.notEqual(res.reason, 'blocked_by_hold');
   assert.equal(res.passed, true);
 });
 
