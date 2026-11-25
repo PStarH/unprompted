@@ -27,6 +27,32 @@ const document = (id, content = partial) => ({ id, type: 'document.modified', pa
 } });
 const openStalls = store => store.state.notifications.filter(item => !item.resolvedAt && item.dedupeKey?.startsWith('stalled:'));
 
+test('a repeated source-follow flow never cites an email that did not request it', () => workspace((engine, store) => {
+  const sourceFollow = (id, index) => ({
+    id, kind: 'external_check', status: 'waiting_for_information', sourceEmailId: null,
+    createdAt: '2026-11-25T02:24:18.990Z', updatedAt: '2026-11-25T02:24:18.990Z',
+    sender: 'Copilot', subject: `Check ${index}`,
+    request: {
+      id, intent: 'follow_up', subjectEntity: 'PStarH/Praetor', deliverable: 'pull_request',
+      requiredContent: [], deadline: null,
+      source: { kind: 'pull_request', id: `github:123:pr:${index}`, connectorId: 'github', url: `https://github.com/PStarH/Praetor/pull/${index}` }
+    },
+    evidence: { criteria: [], claims: [], unknowns: [], source: { kind: 'pull_request', id: `github:123:pr:${index}` } }
+  });
+  store.mutate(state => {
+    state.tasks['check:1'] = sourceFollow('check:1', 1);
+    state.tasks['check:2'] = sourceFollow('check:2', 2);
+  });
+  engine.sweepAttention(new Date('2026-11-25T03:00:00.000Z'));
+  const permission = store.state.notifications.find(item => item.kind === 'permission');
+  assert.ok(permission, 'the repeated flow still raises a permission decision');
+  assert.ok(permission.evidence.length >= 2);
+  for (const item of permission.evidence) {
+    assert.equal(item.source.kind, 'pull_request');
+    assert.match(item.source.id, /^github:123:pr:/);
+  }
+}));
+
 test('formatting churn does not postpone a stalled delivery or withdraw its open decision', () => workspace((engine, store) => {
   engine.ingest(document('initial')); engine.ingest(mail('m1'));
   const task = store.state.tasks['request:m1'];

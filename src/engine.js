@@ -125,6 +125,14 @@ function describeDay(iso) {
   return `${MONTH_LABELS[month - 1]} ${day}, ${year}`;
 }
 
+/** A concrete source for attention evidence, without inventing an email citation. */
+const notificationTaskSource = task => {
+  const source = task?.request?.source;
+  const kind = source?.kind || 'email';
+  const id = source?.id || task?.sourceEmailId || null;
+  return id ? sourceRef({ kind, id, timestamp: task.createdAt }) : null;
+};
+
 /** A task is finished — completed, or closed by the user — and inert to new evidence. */
 const isSettled = task => task.status === 'completed' || task.status === 'cancelled' || task.userDismissed === true || task.control?.paused === true;
 
@@ -3625,7 +3633,8 @@ export class WorkEngine {
       liveClarifications.add(clarification.id);
       const key = 'deadline_ambiguous';
       live.add(key);
-      emitNotification(state.notifications, notification({
+      const taskSource = notificationTaskSource(task);
+      if (taskSource) emitNotification(state.notifications, notification({
         kind: 'calibration', priority: 'normal', dedupeKey: key, taskId: task.id, clarificationId: clarification.id, at: now,
         headline: `“${deadline.text}” could be two different days`,
         what: `A deadline in “${task.subject}” was written as “${deadline.text}”, which reads as ${(deadline.candidates || []).map(describeDay).join(' or ')} without a configured date format.`,
@@ -3635,7 +3644,7 @@ export class WorkEngine {
           'Checked whether the reading changes a decision now — one candidate is inside the deadline window or already passed.',
           'The request stays waiting; nothing is sent or closed on an ambiguous date.'
         ],
-        evidence: [{ detail: `Original deadline text: “${deadline.text}” (${deadline.reason})`, source: sourceRef({ kind: 'email', id: task.sourceEmailId, timestamp: task.createdAt }) }],
+        evidence: [{ detail: `Original deadline text: “${deadline.text}” (${deadline.reason})`, source: taskSource }],
         uncertainty: [deadline.reason],
         decision: 'Which way should numeric dates be read?',
         options
@@ -3730,10 +3739,12 @@ export class WorkEngine {
           'Checked whether an authorisation already covers this scope — none does.',
           'Confirmed the requests are distinct follow-throughs rather than duplicates.'
         ],
-        evidence: group.map(task => ({
-          detail: `${task.request.intent.replaceAll('_', ' ')} for ${entity} (${task.status})`,
-          source: sourceRef({ kind: 'email', id: task.sourceEmailId, timestamp: task.createdAt })
-        })),
+        evidence: group.flatMap(task => {
+          const source = notificationTaskSource(task);
+          return source
+            ? [{ detail: `${task.request.intent.replaceAll('_', ' ')} for ${entity} (${task.status})`, source }]
+            : [];
+        }),
         uncertainty: ['Whether you want this flow to run without asking, and for which scope.'],
         decision: clarification.question,
         options: clarification.options
