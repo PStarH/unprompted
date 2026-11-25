@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chooseDemoPort } from '../scripts/demo.mjs';
+import { bootstrapFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const launcher = path.join(root, 'scripts/demo.mjs');
@@ -53,18 +54,19 @@ test('the real demo launcher ignores inherited accounts, waits for a viewer, and
     while (!output.includes('Ready →') && Date.now() < deadline && child.exitCode === null) await new Promise(resolve => setTimeout(resolve, 50));
     assert.match(output, /Ready →/, output);
     const base = `http://127.0.0.1:${port}`;
-    const runtime = await (await fetch(base + '/api/runtime')).json();
+    await bootstrapFixtureSession(base);
+    const runtime = await (await fixtureFetch(base, '/api/runtime')).json();
     assert.equal(runtime.demo.enabled, true); assert.equal(runtime.mode, 'simulation');
     assert.equal(runtime.mailProvider, 'simulated'); assert.equal(runtime.shadow, false);
     await new Promise(resolve => setTimeout(resolve, 2600));
-    const state = await (await fetch(base + '/api/state')).json();
+    const state = await (await fixtureFetch(base, '/api/state')).json();
     assert.equal(state.events.length, 0, 'Reading the terminal or probing health must not consume the demo.');
     assert.equal(state.tasks.length, 0);
     const controller = new AbortController();
-    const stream = await fetch(base + '/api/stream', { signal: controller.signal });
+    const stream = await fixtureFetch(base, '/api/stream', { signal: controller.signal });
     const reader = stream.body.getReader(); await reader.read(); controller.abort();
     await new Promise(resolve => setTimeout(resolve, 2600));
-    const observed = await (await fetch(base + '/api/state')).json();
+    const observed = await (await fixtureFetch(base, '/api/state')).json();
     assert.equal(observed.tasks.length, 1); assert.equal(observed.outbox.length, 0);
     assert.ok(observed.events.every(item => item.source === 'simulated'));
   } finally {

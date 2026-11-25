@@ -11,6 +11,24 @@ import { DEMO_MEMORY_LIMIT } from '../src/demo-memories.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEMO_USAGE = `Usage: npm run demo -- [--port 4173] [--memories 0..${DEMO_MEMORY_LIMIT}] [--no-open | --open]`;
 
+async function localSessionHeaders(base, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(base, { signal: AbortSignal.timeout(500) });
+      if (!response.ok) throw new Error(`The local workspace page returned ${response.status}.`);
+      const cookies = response.headers.getSetCookie().map(value => value.split(';', 1)[0]);
+      if (!cookies.some(value => value.startsWith('unprompted_session='))) throw new Error('The local workspace session was not initialized.');
+      return { cookie: cookies.join('; ') };
+    } catch (error) {
+      lastError = error;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  throw new Error(lastError?.message || 'The local workspace page could not be opened.');
+}
+
 export async function chooseDemoPort(preferred, { strict = false, attempts = 20 } = {}) {
   for (let offset = 0; offset < (strict ? 1 : attempts); offset++) {
     const port = preferred + offset;
@@ -89,11 +107,12 @@ export async function launchDemo(args = process.argv.slice(2)) {
   });
   const base = `http://127.0.0.1:${port}/`;
   try {
+    const sessionHeaders = await localSessionHeaders(base);
     const deadline = Date.now() + 15_000;
     let ready = false;
     while (!exited && !stopping && Date.now() < deadline) {
       try {
-        const response = await fetch(base + 'api/runtime', { signal: AbortSignal.timeout(500) });
+        const response = await fetch(base + 'api/runtime', { headers: sessionHeaders, signal: AbortSignal.timeout(500) });
         const report = response.ok ? await response.json() : null;
         if (report?.demo?.enabled && report.mode === 'simulation' && report.mailProvider === 'simulated' && !report.shadow) { ready = true; break; }
       } catch { /* wait for this isolated server */ }

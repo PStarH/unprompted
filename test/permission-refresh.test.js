@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startGoogleFixture, connectGoogle, waitFor } from './fixtures/google-workspace.mjs';
+import { fixtureFetch } from './browser/fixture-server.mjs';
+import { LocalSetupStore } from '../src/setup.js';
 
-const post = (base, path, data = {}) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-const get = (base, path) => fetch(base + path).then(async response => ({ status: response.status, body: await response.json() }));
+const post = (base, path, data = {}) => fixtureFetch(base, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+const get = (base, path) => fixtureFetch(base, path).then(async response => ({ status: response.status, body: await response.json() }));
 
 test('a destination grant takes effect immediately and does not cancel a prepared draft', { timeout: 40_000 }, async t => {
   const fixture = await startGoogleFixture({ provisioned: true });
@@ -68,7 +70,12 @@ test('a destination grant takes effect immediately and does not cancel a prepare
 });
 
 test('a source removal rejects an in-flight Google Docs write', { timeout: 40_000 }, async t => {
-  const fixture = await startGoogleFixture({ provisioned: true });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-disconnect-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const folder = path.join(directory, 'selected'); fs.mkdirSync(folder);
+  const setupStore = new LocalSetupStore({ filePath: path.join(directory, 'config', 'setup.json') });
+  setupStore.saveNativeSource('local_files', { scopeId: 'disconnect-fixture', roots: [{ id: 'selected-root', path: folder, label: 'Selected' }] });
+  const fixture = await startGoogleFixture({ provisioned: true, directory });
   t.after(() => fixture.close());
   fixture.controls.expiresIn = 1;
   const model = await post(fixture.base, '/api/setup/model', { baseUrl: `${fixture.endpoint}/model/v1`, model: 'scripted-model' });
@@ -81,10 +88,6 @@ test('a source removal rejects an in-flight Google Docs write', { timeout: 40_00
   const ready = await waitFor(() => get(fixture.base, '/api/state'), value => value.body.tasks?.some(item => item.status === 'ready_for_approval' && item.documentId), 20_000);
   const task = ready.body.tasks.find(item => item.status === 'ready_for_approval' && item.documentId);
   const message = ready.body.inbox.find(item => item.id === task.sourceEmailId);
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-disconnect-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-  const selected = await post(fixture.base, '/api/setup/local-sources/local_files/select', { path: folder, observe: false });
-  assert.equal(selected.status, 200, await selected.clone().text());
   const prepared = await post(fixture.base, `/api/tasks/${encodeURIComponent(task.id)}/patch/prepare`, {
     provider: 'google', changes: [{ type: 'append', text: 'sample size', source: { kind: 'email', id: message.id, quote: 'sample size' } }]
   });

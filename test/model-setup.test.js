@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeModelSettings, validateModelSettings } from '../src/model-setup.js';
 import { LocalSetupStore } from '../src/setup.js';
+import { bootstrapFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 import { WorkEngine } from '../src/engine.js';
 import { JsonStore } from '../src/store.js';
 import { buildScenario } from '../src/connectors/simulated.js';
@@ -164,12 +165,13 @@ test('the persistent source launcher starts unconfigured without playing the rul
     while (!output.includes('Ready →') && child.exitCode === null && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
     const base = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+)\//)?.[1];
     assert.ok(base, output);
-    const runtime = await (await fetch(base + '/api/runtime')).json();
+    await bootstrapFixtureSession(base);
+    const runtime = await (await fixtureFetch(base, '/api/runtime')).json();
     assert.equal(runtime.reasoner.available, false);
     assert.equal(runtime.simulationRunning, false);
-    const state = await (await fetch(base + '/api/state')).json();
+    const state = await (await fixtureFetch(base, '/api/state')).json();
     assert.equal(state.events.length, 0);
-    const setup = await (await fetch(base + '/api/setup')).json();
+    const setup = await (await fixtureFetch(base, '/api/setup')).json();
     assert.equal(setup.model.hasApiKey, false);
   } finally {
     child.kill('SIGTERM');

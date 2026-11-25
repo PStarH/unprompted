@@ -6,9 +6,10 @@ import path from 'node:path';
 import { startGoogleFixture, connectGoogle, waitFor } from './fixtures/google-workspace.mjs';
 import { googleWorkspacePath } from '../src/setup.js';
 import { sqliteWorkspacePath } from '../src/durable/store.js';
+import { fixtureFetch } from './browser/fixture-server.mjs';
 
-const get = (base, route) => fetch(base + route).then(response => response.json());
-const post = (base, route, body = {}) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const get = (base, route) => fixtureFetch(base, route).then(response => response.json());
+const post = (base, route, body = {}) => fixtureFetch(base, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 async function connectModel(fixture) {
   const response = await post(fixture.base, '/api/setup/model', { baseUrl: fixture.endpoint + '/model/v1', model: 'scripted-model', apiKey: 'PRIVATE_MODEL_KEY' });
   assert.equal(response.status, 200, await response.text());

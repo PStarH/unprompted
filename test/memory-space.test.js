@@ -10,6 +10,7 @@ import { SimulatedMailProvider } from '../src/providers.js';
 import { emptyState } from '../src/store.js';
 import { matchingTaskMemories } from '../src/task-guidance.js';
 import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixtureFetch } from './browser/fixture-server.mjs';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-memory-space-'));
@@ -30,11 +31,11 @@ function fixture(t) {
 }
 
 async function post(fixture, route, body) {
-  const response = await fetch(fixture.base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const response = await fixtureFetch(fixture.base, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: response.status, body: await response.json() };
 }
 async function get(fixture, route) {
-  const response = await fetch(fixture.base + route);
+  const response = await fixtureFetch(fixture.base, route);
   return { status: response.status, body: await response.json() };
 }
 

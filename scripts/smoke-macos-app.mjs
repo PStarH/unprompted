@@ -121,49 +121,51 @@ try {
   assert.equal(health.mode, 'simulation');
   assert.equal(health.eventSource, 'simulated');
   assert.equal(health.shadow, false, 'first-run local simulation must allow its simulated approval');
-  const [pageResponse, setupResponse, stateResponse] = await Promise.all([
-    fetch(`http://127.0.0.1:${port}/`),
-    fetch(`http://127.0.0.1:${port}/api/setup`),
-    fetch(`http://127.0.0.1:${port}/api/state`)
-  ]);
+  const pageResponse = await fetch(`http://127.0.0.1:${port}/`);
   assert.equal(pageResponse.status, 200);
   const page = await pageResponse.text();
   assert.match(page, /setupContent/);
   assert.match(page, /sharedDependencySection/);
   assert.match(page, /followUpContent/);
-  const setup = await setupResponse.json();
-  const state = await stateResponse.json();
+  const cookies = pageResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]);
+  const cookie = cookies.join('; '), csrf = cookies.find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
+  assert.ok(cookies.some(value => value.startsWith('unprompted_session=')) && csrf);
+  const apiFetch = (route, options = {}) => {
+    const mutate = !['GET', 'HEAD', 'OPTIONS'].includes(String(options.method || 'GET').toUpperCase());
+    return fetch(`http://127.0.0.1:${port}${route}`, { ...options, headers: { ...options.headers, cookie, ...(mutate ? { 'x-unprompted-csrf': csrf } : {}) } });
+  };
+  const setup = await (await apiFetch('/api/setup')).json();
+  const state = await (await apiFetch('/api/state')).json();
   assert.equal(setup.monitoring.enabled, false);
   assert.equal(setup.google.hasRefreshToken, false);
   assert.equal(setup.google.allowExternalWrites, false);
   assert.equal(state.events.length, 0, 'the actual app launcher waits for its first viewer');
   assert.doesNotMatch(JSON.stringify(setup), /private-desktop-secret|oauth-refresh-secret/);
   assert.doesNotMatch(JSON.stringify(state), /private-desktop-secret|oauth-refresh-secret/);
-  const base = `http://127.0.0.1:${port}`;
-  const runtime = await (await fetch(base + '/api/runtime')).json();
+  const runtime = await (await apiFetch('/api/runtime')).json();
   assert.equal(runtime.demo.enabled, true);
   assert.equal(runtime.demo.disposable, false);
   const controller = new AbortController();
-  const stream = await fetch(base + '/api/stream', { signal: controller.signal });
+  const stream = await apiFetch('/api/stream', { signal: controller.signal });
   await stream.body.getReader().read(); controller.abort();
   let ready;
   const storyDeadline = Date.now() + 25_000;
   while (Date.now() < storyDeadline) {
-    ready = await (await fetch(base + '/api/state')).json();
+    ready = await (await apiFetch('/api/state')).json();
     if (ready.tasks.some(task => task.status === 'ready_for_approval')) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   const task = ready.tasks.find(task => task.status === 'ready_for_approval');
   assert.ok(task, 'the app prepares a source-backed reply');
   assert.equal(ready.outbox.length, 0);
-  const approved = await fetch(`${base}/api/tasks/${encodeURIComponent(task.id)}/approve`, {
+  const approved = await apiFetch(`/api/tasks/${encodeURIComponent(task.id)}/approve`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewToken: task.reviewToken })
   });
   assert.equal(approved.status, 200);
-  const completed = await (await fetch(base + '/api/state')).json();
+  const completed = await (await apiFetch('/api/state')).json();
   assert.equal(completed.tasks[0].action.status, 'verified_simulated');
   assert.equal(completed.outbox.length, 1);
-  const afterSetup = await (await fetch(base + '/api/setup')).json();
+  const afterSetup = await (await apiFetch('/api/setup')).json();
   assert.equal(afterSetup.google.allowExternalWrites, false, 'a simulated approval must not grant future real writes');
   console.log(`macOS app smoke passed (${manifest.version}, ${manifest.architecture}); actual launcher, automatic port, first-view start and verified simulated delivery passed. No browser opened and no user setup was used.`);
 } finally {

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startGoogleFixture, connectGoogle, waitFor } from './fixtures/google-workspace.mjs';
+import { fixtureFetch } from './browser/fixture-server.mjs';
 
-const get = (base, route) => fetch(base + route).then(response => response.json());
-const search = (base, data) => fetch(base + '/api/connectors/google/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+const get = (base, route) => fixtureFetch(base, route).then(response => response.json());
+const search = (base, data) => fixtureFetch(base, '/api/connectors/google/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 
 test('user search uses the connected Google account and read scopes without creating tasks or writes', { timeout: 20000 }, async t => {
   const fixture = await startGoogleFixture(); t.after(fixture.close);
@@ -22,7 +23,7 @@ test('user search uses the connected Google account and read scopes without crea
   assert.equal(stateAfter.tasks.length, stateBefore.tasks.length);
   assert.equal(stateAfter.outbox.length, 0);
   const invalid = await search(fixture.base, { source: 'gmail', query: 'Cedar', limit: 100 }); assert.equal(invalid.status, 400);
-  const disconnect = await fetch(fixture.base + '/api/setup/google/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  const disconnect = await fixtureFetch(fixture.base, '/api/setup/google/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(disconnect.status, 200);
   assert.equal((await search(fixture.base, { source: 'gmail', query: 'Cedar' })).status, 409);
 });

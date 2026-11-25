@@ -11,6 +11,7 @@ import { WorkEngine } from '../src/engine.js';
 import { ReasoningBudget } from '../src/reasoning.js';
 import { SimulatedMailProvider } from '../src/providers.js';
 import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixtureFetch } from './browser/fixture-server.mjs';
 
 function setup(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-connect-'));
@@ -132,7 +133,7 @@ test('the replay route keeps retrieval as the default and runs shadow arbitratio
   const fixture = await startFixtureServer({ ruleDemo: false });
   t.after(fixture.close);
   const post = async (route, body) => {
-    const response = await fetch(fixture.base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const response = await fixtureFetch(fixture.base, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
   const saved = await post('/api/instructions', { text: 'Cedar weekly results and risks.' });

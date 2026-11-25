@@ -5,6 +5,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const sessions = new Map();
+
+export async function bootstrapFixtureSession(base) {
+  const response = await fetch(base);
+  if (!response.ok) throw new Error(`Fixture session bootstrap failed: ${response.status}`);
+  const setCookies = response.headers.getSetCookie();
+  const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
+  const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
+  if (!cookie.includes('unprompted_session=') || !csrf) throw new Error('Fixture session bootstrap did not set session and CSRF cookies.');
+  sessions.set(base, { cookie, csrf });
+  return { cookie, csrf };
+}
+
+export async function fixtureFetch(base, route, options = {}) {
+  const session = sessions.get(base);
+  const method = String(options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (session) {
+    headers.set('cookie', session.cookie);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) headers.set('x-unprompted-csrf', session.csrf);
+  }
+  return fetch(`${base}${route}`, { ...options, headers });
+}
+
 export async function startFixtureServer({ demo = false, desktop = false, ruleDemo = true, root: suppliedRoot = null, nodeArgs = [], serverEnv = {}, directory: suppliedDirectory = null } = {}) {
   const root = suppliedRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const directory = suppliedDirectory || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-browser-'));
@@ -46,7 +70,10 @@ export async function startFixtureServer({ demo = false, desktop = false, ruleDe
       if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Fixture server exited: ${log}`);
       try {
         const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(500) });
-        if (response.ok) return { base, close, directory, processId: child.pid, log: () => log };
+        if (response.ok) {
+          await bootstrapFixtureSession(base);
+          return { base, close: async () => { sessions.delete(base); await close(); }, directory, processId: child.pid, log: () => log };
+        }
       } catch { /* wait for the isolated server */ }
       await new Promise(resolve => setTimeout(resolve, 100));
     }

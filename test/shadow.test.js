@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { bootstrapFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 import { JsonStore, emptyState } from '../src/store.js';
 import { WorkEngine } from '../src/engine.js';
 import { PermissionPolicy, PermissionDeniedError } from '../src/permissions.js';
@@ -507,6 +508,7 @@ async function startServer(extraEnv = {}, { seed = null } = {}) {
     try {
       const response = await fetch(`${base}/api/health`);
       if (response.ok) {
+        await bootstrapFixtureSession(base);
         cleanups.push(() => child.kill('SIGKILL'));
         return { base, output: () => output, stateFile };
       }
@@ -518,7 +520,7 @@ async function startServer(extraEnv = {}, { seed = null } = {}) {
 }
 
 const post = async (base, route, body = {}) => {
-  const response = await fetch(`${base}${route}`, {
+  const response = await fixtureFetch(base, route, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body)
@@ -528,7 +530,7 @@ const post = async (base, route, body = {}) => {
   return { status: response.status, body: payload };
 };
 const get = async (base, route) => {
-  const response = await fetch(`${base}${route}`);
+  const response = await fixtureFetch(base, route);
   return { status: response.status, body: await response.json() };
 };
 

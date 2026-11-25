@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixtureFetch } from './browser/fixture-server.mjs';
 
-const get = async (fixture, route) => (await fetch(fixture.base + route)).json();
+const get = async (fixture, route) => (await fixtureFetch(fixture.base, route)).json();
 async function post(fixture, route, body, origin = null) {
-  const response = await fetch(fixture.base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
+  const response = await fixtureFetch(fixture.base, route, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
   return { status: response.status, body: await response.json() };
 }
 test('persistent HTTP workspace exposes real SQLite, explicit policies, version conflicts and verifiable Forget', async t => {

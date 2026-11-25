@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { bootstrapFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -32,34 +33,40 @@ test('one-command demo ignores credentials and saved state, then verifies only a
     let health;
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null) throw new Error(output);
-      if (output.includes(`Unprompted listening at ${base}`)) { health = await (await fetch(`${base}/api/health`)).json(); break; }
+      if (output.includes(`Unprompted listening at ${base}`)) {
+        try {
+          const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(500) });
+          if (response.ok) { health = await response.json(); break; }
+        } catch { /* wait for the listener after its log line */ }
+      }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.ok(health, output);
+    await bootstrapFixtureSession(base);
     assert.equal(health.mode, 'simulation');
     assert.equal(health.mailProvider, 'simulated');
     assert.equal(health.shadow, false);
-    const runtime = await (await fetch(`${base}/api/runtime`)).json();
+    const runtime = await (await fixtureFetch(base, '/api/runtime')).json();
     assert.equal(runtime.google.sendEnabled, false);
     assert.equal(runtime.demo.enabled, true);
-    const beforeViewing = await (await fetch(`${base}/api/state`)).json();
+    const beforeViewing = await (await fixtureFetch(base, '/api/state')).json();
     assert.equal(beforeViewing.events.length, 0);
     const controller = new AbortController();
-    const stream = await fetch(`${base}/api/stream`, { signal: controller.signal });
+    const stream = await fixtureFetch(base, '/api/stream', { signal: controller.signal });
     await stream.body.getReader().read();
     controller.abort();
     let ready;
     for (let i = 0; i < 90; i++) {
-      ready = await (await fetch(`${base}/api/state`)).json();
+      ready = await (await fixtureFetch(base, '/api/state')).json();
       if (ready.tasks.some(task => task.status === 'ready_for_approval')) break;
       await new Promise(resolve => setTimeout(resolve, 200));
     }
     assert.equal(ready.tasks.length, 1);
     assert.equal(ready.outbox.length, 0);
     assert.equal(ready.tasks[0].status, 'ready_for_approval');
-    const response = await fetch(`${base}/api/tasks/${encodeURIComponent(ready.tasks[0].id)}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const response = await fixtureFetch(base, `/api/tasks/${encodeURIComponent(ready.tasks[0].id)}/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(response.status, 200);
-    const completed = await (await fetch(`${base}/api/state`)).json();
+    const completed = await (await fixtureFetch(base, '/api/state')).json();
     assert.equal(completed.tasks[0].action.status, 'verified_simulated');
     assert.equal(completed.outbox.length, 1);
     assert.equal(fs.readFileSync(state, 'utf8'), 'existing workspace must not be read or changed');
