@@ -1,8 +1,12 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from '../browser/fixture-server.mjs';
+import { LocalSetupStore } from '../../src/setup.js';
 
-export async function startConnectedFixture() {
+export async function startConnectedFixture({ localFileRoots = null, observeLocalFiles = false } = {}) {
   const at = '2026-10-26T09:00:00.000Z';
   const controls = { githubAuthorized: false, microsoftAuthorized: false, githubClosed: false, microsoftAccount: 'ms-a', microsoftDrafts: false, microsoftExtraScopes: [], todoistContent: 'Inspect retry policy', todoistUpdatedAt: at };
   const calls = [];
@@ -58,11 +62,17 @@ export async function startConnectedFixture() {
   });
   await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
   const endpoint = `http://127.0.0.1:${service.address().port}`;
-  let fixture;
-  try { fixture = await startFixtureServer({ ruleDemo: false, nodeArgs: ['--import', fileURLToPath(new URL('./google-fetch.mjs', import.meta.url))], serverEnv: {
+  let fixture, directory = null;
+  if (localFileRoots) {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-connected-fixture-'));
+    const setup = new LocalSetupStore({ filePath: path.join(directory, 'config', 'setup.json') });
+    setup.saveNativeSource('local_files', { scopeId: 'local-fixture-scope', roots: localFileRoots });
+    if (observeLocalFiles) setup.setMonitoring({ enabled: true, intervalMs: 60_000, userConfigured: true });
+  }
+  try { fixture = await startFixtureServer({ ruleDemo: false, directory, nodeArgs: ['--import', fileURLToPath(new URL('./google-fetch.mjs', import.meta.url))], serverEnv: {
     UNPROMPTED_TEST_GOOGLE_ENDPOINT: endpoint, UNPROMPTED_GITHUB_CLIENT_ID: 'registered-github-app', UNPROMPTED_MICROSOFT_CLIENT_ID: 'registered-ms-app'
   } }); }
-  catch (error) { await new Promise(resolve => service.close(resolve)); throw error; }
+  catch (error) { await new Promise(resolve => service.close(resolve)); if (directory) fs.rmSync(directory, { recursive: true, force: true }); throw error; }
   return { ...fixture, endpoint, controls, calls,
-    close: async () => { await fixture.close(); await new Promise(resolve => service.close(resolve)); } };
+    close: async () => { await fixture.close(); await new Promise(resolve => service.close(resolve)); if (directory) fs.rmSync(directory, { recursive: true, force: true }); } };
 }

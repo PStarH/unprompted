@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { startFixtureServer } from '../browser/fixture-server.mjs';
+import { fixtureFetch, startFixtureServer } from '../browser/fixture-server.mjs';
 
 export async function startGoogleFixture({ provisioned = true, directory = null, root = null } = {}) {
   const controls = { apiDisabled: false, rejectTask: false, rejectModel: false, empty: false, identityVerified: true, searchPaged: false, extraGrantedScopes: [] };
@@ -113,7 +113,7 @@ export async function startGoogleFixture({ provisioned = true, directory = null,
 }
 
 export async function connectGoogle(base, { account = 'reader-a', observe = false, scopes = null, allowExternalWrites = false } = {}) {
-  const response = await fetch(`${base}/api/setup/google/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' },
+  const response = await fixtureFetch(base, '/api/setup/google/authorize', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ scopes: scopes || { readGmail: true, readDrive: true }, observe, allowExternalWrites }) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
