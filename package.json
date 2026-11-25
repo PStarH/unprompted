@@ -28,6 +28,7 @@
     "test:detail-focus": "node test/browser/detail-focus.mjs",
     "test:appearance": "node --test test/appearance-model.test.js && node test/browser/appearance.mjs",
     "test:overview": "node --test test/demo-memories.test.js && node test/browser/quiet-overview.mjs",
+    "test:product-ui": "node test/browser/product-ui.mjs",
     "eval": "node eval/run.js",
     "eval:value": "node eval/value.js",
     "study:value": "node scripts/value-study.mjs",

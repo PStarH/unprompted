@@ -506,3 +506,178 @@ html:not([data-motion="reduce"]) #viewMemory .memory-space-node:active {
   pointer-events: none;
   cursor: default;
 }
+
+/* Evidence and changes, reachable from the task page. */
+.ws-proof-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:8px 0 0; }
+.ws-proof-links .change-lens { margin:0; }
+/* Compact density applies to the focused task cards as well. */
+html[data-style="compact"] #taskContent[data-mode="field"] .ws-field>.ws-task-group>div { gap:12px; }
+html[data-style="compact"] #taskContent[data-mode="field"] .ws-field .ws-task-select { padding:14px 16px; }
+html[data-style="compact"] #viewPreferences .settings-page>.page-focus-panel { padding:20px; }
+/* Rail, toolbar and stream share one reading width. */
+#homeRecord > .page-focus-navigation { max-width:1000px; }
+#viewMemory .memory-results[aria-busy="true"]{opacity:.6}
+@media(prefers-reduced-motion:no-preference){#viewMemory .memory-results{transition:opacity var(--dur-micro,140ms) var(--ease,ease)}}
+/* A notice that carries its own control keeps the action at the end of the line. */
+.ws-state-notice > button { margin-left:auto; flex:none; align-self:center; display:inline-flex; align-items:center; gap:6px; }
+@media(max-width:760px){ .ws-state-notice:has(> button) { flex-wrap:wrap; } .ws-state-notice > button { margin-left:0; min-height:44px; } }
+.duplicate-hint{display:block;flex-basis:100%;color:var(--muted);font-size:12px;line-height:1.5;margin-top:4px}
+.patch-nothing{color:var(--muted);font-size:13px;line-height:1.6;margin:8px 0 0}
+/* Every dialog and popover takes its surface and text from theme tokens.
+   Older class rules (e.g. .shortcut-dialog in styles.css) hard-coded a light panel. */
+dialog.shortcut-dialog, dialog.confirm-dialog, dialog.mcp-dialog, dialog.v12-dialog, dialog.ws-context-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: var(--shadow-md);
+}
+dialog kbd, .shortcut-dialog kbd { background: var(--surface-quiet); border-color: var(--line); color: var(--ink); }
+#confirmBody { white-space: pre-line; }
+/* Touch targets: on phones and touch screens every control is at least 44px tall.
+   Earlier files set fixed 32–38px heights with higher specificity, so this block
+   is the last word and only raises the floor; it never changes desktop sizing. */
+@media (max-width:760px), (pointer:coarse) {
+  html body :is(.primary-button, .secondary-button, .subtle-button, .icon-button, .ws-task-back, .ws-memory-trigger, .ambient-log) { min-height:44px; }
+  html body .icon-button { min-width:44px; }
+  html body :is(.ws-composer-bottom, .source-connection-actions) :is(.primary-button, .text-button), html body .task-filter-label select, :root body #viewMemory .memory-filter-fields select, html body .native-scope-list button { min-height:44px; }
+  html body :is(#themeToggle, #languageSelect) { min-height:44px; }
+  html body #themeToggle { min-width:44px; }
+  :root body :is(#viewHome, #viewActivity, #viewMemory, #viewSources) :is(.collection-search, .task-search-wrap) { height:auto; min-height:44px; }
+  :root body :is(#viewHome, #viewActivity, #viewMemory, #viewSources) :is(.collection-search, .task-search-wrap) input { height:auto; min-height:42px; }
+  html body .ambient-memory { min-height:44px; align-items:center; }
+  html body :is(#taskContent, #viewMemory, #viewActivity, #viewSources, #viewPreferences) details > summary { min-height:44px; padding-block:12px; box-sizing:border-box; }
+}
+/* Text fields and selects need a visible boundary (WCAG 1.4.11, 3:1). Dividers keep the
+   quieter --line; the shared control tokens from workbench.css carry the stronger edge,
+   and the search wrappers and the composer (which draw the field edge themselves) use them too. */
+:root { --ctl-border: color-mix(in srgb, var(--line) 52%, var(--ink) 48%); --ctl-border-hover: color-mix(in srgb, var(--line) 30%, var(--ink) 70%); }
+:root[data-theme="dark"] { --ctl-border: color-mix(in srgb, var(--line) 64%, var(--ink) 36%); --ctl-border-hover: color-mix(in srgb, var(--line) 40%, var(--ink) 60%); }
+html body :is(.collection-search, .task-search-wrap, .ws-composer) { border-color:var(--ctl-border); }
+html body :is(.collection-search, .task-search-wrap):hover { border-color:var(--ctl-border-hover); }
+/* First load: views stay invisible (layout intact) until the first state renders, then
+   appear in place. If loading is slow the skeleton is revealed after 450ms anyway. */
+html.booting #mainContent { visibility:hidden; animation:boot-reveal 0s linear 450ms forwards; }
+@keyframes boot-reveal { to { visibility:visible; } }
+/* The reveal is a visibility step, not motion, so it survives the reduced-motion reset. */
+@media (prefers-reduced-motion: reduce) { html.booting #mainContent { animation:boot-reveal 0s linear 450ms forwards !important; } }
+/* One control language on desktop: button-shaped controls are 36px (--ctl-h) with the
+   shared --ctl-radius, and both search fields share one 40px box. Touch sizes above win on phones. */
+@media (min-width:761px) and (pointer:fine) {
+  html body .wait-form > button { min-height:var(--ctl-h, 36px); }
+  html body .ws-detail-drawer.is-page .ws-composer-bottom .primary-button { min-height:var(--ctl-h, 36px); font-size:12px; }
+}
+:root body :is(#viewHome, #viewActivity, #viewMemory, #viewSources) :is(.collection-search, .task-search-wrap) { border-radius:var(--ctl-radius, 9px); }
+@media (min-width:761px) and (pointer:fine) {
+  html body #viewHome .task-search-wrap { height:40px; }
+}
+
+:root[data-theme="light"][data-palette="mist"] {
+  --canvas:#f7f7f2 !important; --surface:#fbfbf7 !important; --surface-quiet:#f0f1e9 !important;
+  --ink:#232820 !important; --muted:#62675d !important; --muted-soft:#7a7e73 !important;
+  --line:#daddd1 !important; --line-strong:#c4c9bb !important;
+  --green:#426441 !important; --green-strong:#304d30 !important; --green-light:#e9eee1 !important;
+  --selected:#e9eee1 !important; --accent:#426441 !important; --lime:#e9eee1 !important;
+  --action-ink:#fff !important; --hover:#eef0e7 !important;
+  --sidebar:#f3f4ed !important; --sidebar-ink:#232820 !important; --sidebar-muted:#62675d !important;
+  --sidebar-line:#daddd1 !important; --sidebar-active:#e9eee1 !important; --sidebar-active-ink:#232820 !important;
+  --amber:#8b5b24 !important; --amber-light:#f4eddf !important;
+  --error:#a74437 !important; --error-light:#f5e9e4 !important;
+  --radius:6px !important; --radius-sm:4px !important;
+  --ds-radius:6px !important; --ds-radius-sm:4px !important; --ds-radius-lg:8px !important;
+  color-scheme:light;
+}
+
+#viewHome, #taskContent, #taskContent :is(h1,h2,h3,h4,p,li,button,a,summary) { letter-spacing:0; }
+#viewHome .demo-journey { padding:10px 0 12px; margin-bottom:22px; border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; }
+#viewHome .demo-caption, #viewHome .demo-steps { color:var(--muted); }
+#viewHome .demo-steps li > span { border-color:var(--line-strong); background:transparent; color:var(--muted); }
+#viewHome .demo-steps li.complete > span, #viewHome .demo-steps li.current > span { border-color:var(--green); background:var(--green-light); color:var(--green); }
+#viewHome .demo-journey .primary-button { min-height:36px; border-radius:4px !important; }
+#viewHome .field-total strong { font-size:38px !important; font-weight:500 !important; line-height:1; }
+#viewHome .agent-status { border-left-color:var(--line); }
+#viewHome .agent-status .status-message strong { color:var(--muted); font-size:12px; font-weight:450; }
+#viewHome .agent-status:is(.working,.done,.idle) .agent-mark { background:var(--green); }
+#viewHome .task-search-wrap { border-color:var(--line); border-radius:4px; background:var(--surface); box-shadow:none; }
+#viewHome .task-search-wrap input { background:transparent !important; }
+
+#taskContent[data-mode="field"] .ws-field { border-color:var(--line); background:var(--surface); box-shadow:none; }
+#taskContent[data-mode="field"] .ws-task-group h3 { color:var(--muted) !important; font-size:11px !important; font-weight:500 !important; }
+#taskContent[data-mode="field"] .ws-task-group[data-group="attention"] h3,
+#taskContent[data-mode="field"] .ws-task-group[data-group="attention"] h3 i { color:var(--amber) !important; }
+#taskContent[data-mode="field"] .ws-task-row { border:1px solid var(--line); border-radius:6px !important; background:var(--surface); }
+#taskContent[data-mode="field"] .ws-task-row.selected { border-color:color-mix(in srgb,var(--green) 52%,var(--line)); background:var(--green-light); }
+#taskContent[data-mode="field"] .ws-task-select { min-height:126px; padding:16px 18px 15px 25px !important; border-radius:5px !important; }
+#taskContent[data-mode="field"] .ws-node-head strong { color:var(--ink); font-size:14px; font-weight:550; line-height:1.45; }
+#taskContent[data-mode="field"] .ws-node-sub { color:var(--muted); font-size:12px; line-height:1.5; }
+#taskContent[data-mode="field"] .ws-node-evidence { margin-top:4px; color:var(--green); font-size:11px; font-variant-numeric:tabular-nums; line-height:1.45; }
+#taskContent[data-mode="field"] .ws-status-mark[data-state="needs_user"],
+#taskContent[data-mode="field"] .ws-status-mark[data-state="result_unverified"] { border-color:var(--amber) !important; background:var(--amber) !important; }
+#taskContent[data-mode="field"] .ws-node-state[data-state="needs_user"],
+#taskContent[data-mode="field"] .ws-node-state[data-state="result_unverified"] { background:var(--amber-light); color:var(--amber) !important; }
+#taskContent .field-focus-nav { gap:16px !important; border-color:var(--line) !important; }
+#taskContent .field-focus-nav button { min-height:42px; border-radius:0 !important; color:var(--muted) !important; }
+#taskContent .field-focus-nav button[aria-selected="true"] { border-bottom-color:var(--green) !important; color:var(--ink) !important; }
+#taskContent .page-focus-pager button { border-color:var(--line) !important; border-radius:4px !important; background:transparent !important; }
+
+#taskContent .ws-task-page { max-width:900px; margin-inline:auto; }
+#taskContent .ws-detail-drawer.is-page { border:0 !important; border-radius:0 !important; background:transparent !important; }
+#taskContent .ws-detail-drawer.is-page .ws-task-page-bar { min-height:42px; padding-inline:0; border-bottom-color:var(--line); }
+#taskContent .ws-detail-drawer.is-page > .ws-inspector { padding:20px 0 28px; }
+#taskContent .ws-inspector-heading :is(h1,h2) { font-size:22px !important; font-weight:550 !important; line-height:1.4 !important; }
+#taskContent .ws-state[data-state="needs_user"], #taskContent .ws-state[data-state="result_unverified"] { color:var(--amber); }
+#taskContent .ws-task-update { color:var(--muted); }
+#taskContent .ws-inspector.detail-focus-host .ws-detail-columns { display:grid; grid-template-columns:minmax(0,1fr); gap:0; max-width:860px; margin-inline:auto; }
+#taskContent .ws-inspector.detail-focus-host .ws-detail-main { grid-column:1; grid-row:2; max-width:none; margin:0; }
+#taskContent .ws-inspector.detail-focus-host .ws-detail-side { display:contents; }
+#taskContent .ws-inspector.detail-focus-host .ws-checklist { grid-column:1; grid-row:1; margin:0 0 20px; padding:16px 0; border-block:1px solid var(--line); background:transparent; }
+#taskContent .ws-inspector.detail-focus-host .ws-checklist h3 { margin-bottom:8px; font-size:13px; font-weight:550; }
+#taskContent .ws-inspector.detail-focus-host .ws-checklist li { padding-block:7px; }
+#taskContent .detail-focus-navigation { gap:8px; margin:12px 0 18px; border-bottom-color:var(--line); }
+#taskContent .detail-focus-navigation .page-focus-nav { gap:10px !important; }
+#taskContent .detail-focus-navigation .page-focus-nav button { min-height:42px; padding-inline:10px; border-radius:0 !important; color:var(--muted) !important; font-size:12px !important; }
+#taskContent .detail-focus-navigation .page-focus-nav button[aria-selected="true"] { border-bottom:2px solid var(--green) !important; background:transparent !important; color:var(--ink) !important; }
+#taskContent .ws-detail-main .task-action { margin:0; padding:14px 16px; border:1px solid var(--line); border-radius:6px; background:#f0f2e9; }
+#taskContent .ws-detail-main .task-action > h4 { margin-bottom:5px; font-size:14px; font-weight:550; }
+#taskContent .ws-detail-main .task-action > p { color:var(--muted); font-size:12px; }
+#taskContent .ws-detail-main .task-action .action-row { gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+#taskContent .ws-detail-main .task-action :is(.primary-button,.secondary-button,.subtle-button) { min-height:38px; border-radius:4px !important; }
+#taskContent .ws-detail-main .task-action .draft-details { margin-block:8px; }
+#taskContent .ws-detail-main .task-action .draft-details > summary { min-height:36px; align-content:center; }
+
+#viewHome .home-ambient { grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,.7fr); margin-top:24px !important; border:0; border-top:1px solid var(--line); border-radius:0; background:transparent !important; box-shadow:none !important; }
+#viewHome .ambient-col { padding:14px 16px 12px; }
+#viewHome .ambient-col:first-child { padding-left:0; }
+#viewHome .ambient-col:last-child { padding-right:0; }
+#viewHome .ambient-col + .ambient-col { border-left-color:var(--line); }
+#viewHome .ambient-col h3 { color:var(--muted) !important; font-size:10px !important; font-weight:500 !important; }
+#viewHome :is(.ambient-sources li,.ambient-recent li,.ambient-sources small,.ambient-recent time) { color:var(--muted); font-size:11px; }
+#viewHome .ambient-memory strong { color:var(--ink); font-size:22px; font-weight:500; }
+#viewHome .ambient-log { min-height:30px; margin-top:5px; color:var(--muted); font-size:11px; font-weight:450; }
+
+@media (max-width:900px) {
+  #viewHome .agent-status { flex-basis:calc(100% - 130px); }
+  #viewHome .home-ambient { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #viewHome .ambient-col:nth-child(3) { grid-column:1 / -1; padding-inline:0; border-top:1px solid var(--line); border-left:0; }
+}
+@media (max-width:760px) {
+  #viewHome .demo-journey { gap:8px; padding:8px 0 10px; margin-bottom:16px; }
+  #viewHome .demo-journey-bottom { justify-content:flex-start; }
+  #viewHome .demo-journey-bottom .demo-steps { gap:8px; }
+  #viewHome .field-total strong { font-size:34px !important; }
+  #viewHome .agent-status { flex-basis:calc(100% - 118px); padding-left:12px; }
+  #taskContent[data-mode="field"] .ws-task-select { min-height:120px; padding:14px 12px 13px 25px !important; }
+  #taskContent .ws-detail-drawer.is-page .ws-inspector-heading :is(h1,h2) { font-size:20px !important; }
+  #taskContent .ws-detail-drawer.is-page > .ws-inspector { padding-top:14px; }
+  #taskContent .detail-focus-navigation { flex-wrap:nowrap; gap:4px; margin:8px 0 14px; overflow:hidden; }
+  #taskContent .detail-focus-navigation > .page-focus-nav { gap:4px !important; padding-bottom:4px; }
+  #taskContent .detail-focus-navigation .page-focus-nav button { min-height:42px; padding-inline:7px; font-size:11px !important; }
+  #taskContent .detail-focus-navigation .page-focus-pager { display:none; }
+  #taskContent .ws-inspector.detail-focus-host .ws-checklist { padding:13px 0; margin-bottom:14px; }
+  #taskContent .ws-inspector.detail-focus-host .ws-detail-main .task-action { padding:13px 12px; }
+  #taskContent .ws-detail-main .task-action > .action-row { display:grid; grid-template-columns:minmax(0,1fr); align-items:stretch; }
+  #taskContent .ws-detail-main .task-action > .action-row > * { width:100%; min-height:44px; }
+  #viewHome .home-ambient { grid-template-columns:minmax(0,1fr); margin-top:18px !important; }
+  #viewHome .ambient-col, #viewHome .ambient-col:first-child, #viewHome .ambient-col:last-child { padding:12px 0; }
+  #viewHome .ambient-col + .ambient-col { border-top:1px solid var(--line); border-left:0; }
+  #viewHome .ambient-col:nth-child(3) { grid-column:auto; }
+}

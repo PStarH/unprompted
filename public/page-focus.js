@@ -427,8 +427,8 @@ function enhanceDetails(root) {
       structured.classList.add('detail-focus-unwrapped');
     }
     focusDetails(host, { key: `task:${host.dataset.inspectorTask}`, anchor, before: anchor.querySelector('.ws-detail-columns'), entries: [
-      ['概览', 'Overview', host.querySelectorAll('.ws-detail-main, .ws-checklist, .task-evidence > .patch-review')],
-      ['来源依据', 'Evidence', host.querySelectorAll(structured ? '.ws-sources-bar, .ws-artifact-records, .ws-evidence-explanation, .task-evidence > .assessment-box, .task-evidence > .text-link' : '.ws-sources-bar, .ws-artifact-records, [data-preserve^="full-evidence-"]')],
+      ['概览', 'Overview', host.querySelectorAll('.ws-detail-main, .ws-checklist')],
+      ['来源依据', 'Evidence', host.querySelectorAll(structured ? '.ws-sources-bar, .ws-artifact-records, .ws-evidence-explanation, .task-evidence > .assessment-box, .task-evidence > .patch-review, .task-evidence > .text-link' : '.ws-sources-bar, .ws-artifact-records, [data-preserve^="full-evidence-"]')],
       ...(structured ? [['判断与未知', 'Assessment', structured.querySelectorAll(':scope > .claim-block, :scope > .unknown-block')]] : []),
       ['经过', 'History', host.querySelectorAll('.ws-timeline')],
       ['跟进设置', 'Follow-up', host.querySelectorAll('[data-preserve^="ws-management-"], .task-evidence > .review-row')]
