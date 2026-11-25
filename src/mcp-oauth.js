@@ -169,6 +169,7 @@ export class McpOAuthBroker {
       },
       async saveDiscoveryState(state) { await manager.writeOAuth(id, { discoveryState: plain(state) }); },
       discoveryState() { return manager.configs[id]?.oauth?.discoveryState; },
+      async saveAuthorizationServerUrl(issuer) { await manager.writeOAuth(id, { issuer }); },
       async saveResourceUrl(resourceUrl) { await manager.writeOAuth(id, { resourceUrl }); },
       resourceUrl() { return manager.configs[id]?.oauth?.resourceUrl; },
       async invalidateCredentials(scope) {

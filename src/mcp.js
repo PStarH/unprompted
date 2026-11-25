@@ -105,6 +105,75 @@ const declarationCurrent = (config, tool, connection) => {
     && config.nonfinancialConnection === connection.connectionIdentity
     && config.nonfinancialTools?.[tool.name] === toolDigest(tool);
 };
+const importMetadata = Symbol('mcpImportMetadata');
+
+function sortedStrings(value = {}) {
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+}
+
+function oauthIssuerIdentity(config) {
+  const oauth = config?.oauth;
+  if (!oauth) return { state: 'none' };
+  const values = [oauth.issuer, oauth.clientInformation?.issuer, oauth.discoveryState?.authorizationServerUrl,
+    oauth.discoveryState?.authorizationServerMetadata?.issuer]
+    .filter(value => typeof value === 'string' && value.length > 0);
+  return values.length ? { state: 'known', issuers: [...new Set(values)].sort() } : { state: 'unknown' };
+}
+
+function mcpTransportIdentity(config, { includeOAuth = true } = {}) {
+  if (!config || !['stdio', 'http', 'sse'].includes(config.type)) return null;
+  const identity = { type: config.type, ...(includeOAuth ? { oauth: oauthIssuerIdentity(config) } : {}) };
+  if (config.type === 'stdio') return { ...identity, command: config.command, args: [...(config.args || [])], cwd: config.cwd || null, env: sortedStrings(config.env) };
+  let url;
+  try { url = new URL(config.url); } catch { return null; }
+  return { ...identity, origin: url.origin, path: url.pathname, query: url.search, headers: sortedStrings(config.headers) };
+}
+
+function sameMcpTransportIdentity(previous, next, options) {
+  const left = mcpTransportIdentity(previous, options), right = mcpTransportIdentity(next, options);
+  const compareOAuth = options?.includeOAuth !== false;
+  return left !== null && right !== null && (!compareOAuth || left.oauth?.state !== 'unknown' && right.oauth?.state !== 'unknown') && JSON.stringify(left) === JSON.stringify(right);
+}
+
+function oauthIssuerChanged(current, patch) {
+  if (!current?.oauth) return false;
+  const previous = oauthIssuerIdentity(current), candidate = { ...(current.oauth || {}) };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value == null) delete candidate[key];
+    else candidate[key] = value;
+  }
+  const incoming = oauthIssuerIdentity({ oauth: candidate });
+  if (incoming.state !== 'known') return false;
+  if (previous.state === 'unknown') return Boolean(current.oauth.tokens || current.oauth.clientInformation || current.oauth.discoveryState || current.oauth.resourceUrl);
+  return previous.state === 'known' && JSON.stringify(previous) !== JSON.stringify(incoming);
+}
+
+function clearMcpAccess(config) {
+  const next = { ...config, enabled: false, allowDeclaredRead: false, readTools: [], writeTools: [], readResources: [] };
+  if (next.type === 'stdio' && !Object.hasOwn(next, 'env')) next.env = {};
+  if (['http', 'sse'].includes(next.type) && !Object.hasOwn(next, 'headers')) next.headers = {};
+  delete next.oauth;
+  return next;
+}
+
+function replaceMcpTransport(previous, replacement) {
+  const candidate = { ...previous, ...replacement };
+  return sameMcpTransportIdentity(previous, candidate) ? candidate : clearMcpAccess(replacement);
+}
+
+function mergeImportedMcpConfig(previous, incoming) {
+  if (!previous) return incoming;
+  const metadata = incoming[importMetadata] || {};
+  const next = { ...incoming };
+  const sameStdioLaunch = previous.type === 'stdio' && next.type === 'stdio' && previous.command === next.command
+    && JSON.stringify(previous.args || []) === JSON.stringify(next.args || []) && (previous.cwd || null) === (next.cwd || null);
+  if (sameStdioLaunch && metadata.env !== true && Object.keys(previous.env || {}).length) next.env = previous.env;
+  if (!sameMcpTransportIdentity(previous, next, { includeOAuth: false })) return clearMcpAccess(next);
+  if (previous.oauth) next.oauth = previous.oauth;
+  if (!sameMcpTransportIdentity(previous, next)) return clearMcpAccess(next);
+  for (const key of ['readTools', 'writeTools', 'readResources']) if (previous[key]?.length && !next[key]?.length) next[key] = previous[key];
+  return next;
+}
 
 function financialDeclaration(config,tool,connection) {
   const value=Object.hasOwn(config?.financialTools || {},tool.name) ? config.financialTools[tool.name] : null;
@@ -144,6 +213,7 @@ export function keptOAuth(value) {
   const discoveryState = plainJson(value.discoveryState);
   if (discoveryState) allowed.discoveryState = discoveryState;
   if (typeof value.resourceUrl === 'string' && value.resourceUrl.length <= 2048 && value.resourceUrl.length > 0) allowed.resourceUrl = value.resourceUrl;
+  if (typeof value.issuer === 'string' && value.issuer.length <= 2048 && value.issuer.length > 0) allowed.issuer = value.issuer;
   if (!Object.keys(allowed).length) return undefined;
   if (JSON.stringify(allowed).length > MCP_LIMITS.oauthBytes) return undefined;
   return allowed;
@@ -211,7 +281,13 @@ export function parseMcpImport(value, { allowDeclaredRead = false } = {}) {
   try { parsed = typeof value === 'string' ? JSON.parse(value) : value; } catch { throw fail('Invalid MCP JSON.'); }
   const servers = parsed?.mcpServers;
   if (!object(servers) || !Object.keys(servers).length || Object.keys(servers).length > MCP_LIMITS.servers || JSON.stringify(parsed).length > MCP_LIMITS.configBytes) throw fail('Expected {"mcpServers":{"name":{...}}}, with at most 12 servers.');
-  return Object.fromEntries(Object.entries(servers).map(([id, config]) => [id, normalizeMcpConfig(id, { ...config, writeTools: [], allowDeclaredRead }, { oauth: 'reject' })]));
+  return Object.fromEntries(Object.entries(servers).map(([id, config]) => {
+    const normalized = normalizeMcpConfig(id, { ...config, writeTools: [], allowDeclaredRead }, { oauth: 'reject' });
+    if (object(config)) Object.defineProperty(normalized, importMetadata, { value: {
+      env: Object.hasOwn(config, 'env')
+    } });
+    return [id, normalized];
+  }));
 }
 
 /** Private configuration is deliberately separate from task exports and state. Credentials are sealed before they are written. */
@@ -284,17 +360,24 @@ function errorMessage(error) {
 export class McpManager {
   constructor({ configStore, timeoutMs = MCP_LIMITS.timeoutMs, load = loadSdk, onChange = () => {}, executableLookup = findExecutable } = {}) {
     this.configStore = configStore; this.configs = configStore.get(); this.timeoutMs = timeoutMs;
+    let migrated = false;
     const bundledFetch = MCP_PRESETS.find(preset => preset.id === 'fetch').config;
     const savedFetch = this.configs.fetch;
     // Fetch always uses this process's Node and the bundled script. A saved config
     // that still points at another machine (for example a developer's nvm path)
     // or the old uvx package is rewritten here.
     const savedFetchScript = savedFetch?.args?.length === 1 && /[/\\]mcp-fetch-server\.js$/.test(savedFetch.args[0]);
-    if (savedFetch?.type === 'stdio' && (savedFetch.command === 'uvx' && JSON.stringify(savedFetch.args) === '["mcp-server-fetch"]' || savedFetchScript)) this.configs.fetch = { ...savedFetch, ...bundledFetch };
+    if (savedFetch?.type === 'stdio' && (savedFetch.command === 'uvx' && JSON.stringify(savedFetch.args) === '["mcp-server-fetch"]' || savedFetchScript)) {
+      const next = replaceMcpTransport(savedFetch, bundledFetch);
+      if (JSON.stringify(savedFetch) !== JSON.stringify(next)) { this.configs.fetch = next; migrated = true; }
+    }
     for (const id of ['brave-search', 'firecrawl']) {
       const saved = this.configs[id], preset = MCP_PRESETS.find(item => item.id === id).config;
       const legacyArgs = id === 'brave-search' ? ['-y', '@modelcontextprotocol/server-brave-search'] : ['-y', 'firecrawl-mcp'];
-      if (saved?.type === 'stdio' && (saved.command === 'npx' && JSON.stringify(saved.args) === JSON.stringify(legacyArgs) || saved.args?.length === 2 && /[/\\]src[/\\]mcp-key-server\.js$/.test(saved.args[0]) && saved.args[1] === id)) this.configs[id] = { ...saved, ...preset };
+      if (saved?.type === 'stdio' && (saved.command === 'npx' && JSON.stringify(saved.args) === JSON.stringify(legacyArgs) || saved.args?.length === 2 && /[/\\]src[/\\]mcp-key-server\.js$/.test(saved.args[0]) && saved.args[1] === id)) {
+        const next = replaceMcpTransport(saved, preset);
+        if (JSON.stringify(saved) !== JSON.stringify(next)) { this.configs[id] = next; migrated = true; }
+      }
     }
     this.presetErrors = {};
     let expanded = this.configs;
@@ -320,6 +403,9 @@ export class McpManager {
     // A missing directory is remembered only for this process. Canonical paths are saved.
     if (persist && typeof this.configStore.write === 'function') {
       try { this.configStore.write(persist); } catch { /* Canonical paths remain in memory. */ }
+    }
+    if (!persist && migrated && typeof this.configStore.write === 'function') {
+      try { this.configStore.write(this.configs); } catch { /* Migration stays in memory if the store write fails. */ }
     }
     this.load = load; this.onChange = onChange; this.executableLookup = executableLookup; this.connections = new Map(); this.busy = false; this.closed = false; this.inFlight = 0;
     this.lockContext = new AsyncLocalStorage(); this.oauthBroker = null;
@@ -386,13 +472,9 @@ export class McpManager {
       const merged = { ...this.configs };
       for (const [id, config] of Object.entries(incoming)) {
         const previous = this.configs[id];
-        const next = { ...config };
+        const next = mergeImportedMcpConfig(previous, config);
         // Removing/reimporting a known paid declaration cannot turn it into a read.
-        if(previous?.financialTools)next.financialTools=previous.financialTools;
-        if (previous?.type === 'stdio' && next.type === 'stdio' && !Object.keys(next.env || {}).length && Object.keys(previous.env || {}).length) next.env = previous.env;
-        for (const key of ['writeTools', 'readTools', 'readResources']) {
-          if (previous && previous[key]?.length && !next[key]?.length) next[key] = previous[key];
-        }
+        if (previous?.financialTools) next.financialTools = previous.financialTools;
         const previousDeclarations = previous?.nonfinancialTools;
         if (Object.keys(previousDeclarations || {}).length && !Object.keys(next.nonfinancialTools || {}).length && previous.nonfinancialIdentity === mcpServerIdentity(next)) {
           next.nonfinancialTools = previousDeclarations; next.nonfinancialIdentity = previous.nonfinancialIdentity;
@@ -408,7 +490,9 @@ export class McpManager {
       return this.describe();
     });
   }
-  async update(id, { enabled, readTools, writeTools, readResources, allowDeclaredRead, nonfinancialTools, financialTools, financialConfirmed=false, remove = false, reconnect = false }) {
+  async update(id, input = {}) {
+    if (!object(input) || Object.keys(input).some(key => !['enabled', 'readTools', 'writeTools', 'readResources', 'allowDeclaredRead', 'nonfinancialTools', 'financialTools', 'financialConfirmed', 'remove', 'reconnect'].includes(key))) throw fail('Invalid MCP update value.');
+    const { enabled, readTools, writeTools, readResources, allowDeclaredRead, nonfinancialTools, financialTools, financialConfirmed=false, remove = false, reconnect = false } = input;
     if (typeof remove !== 'boolean' || typeof reconnect !== 'boolean') throw fail('Invalid MCP update value.');
     if (!Object.hasOwn(this.configs, id)) throw fail('Unknown MCP server.', 404);
     return this.exclusive(async () => {
@@ -467,8 +551,9 @@ export class McpManager {
     const base = normalizeMcpConfig(id, { type: 'http', url, enabled: false, allowDeclaredRead: true });
     return this.exclusive(async () => {
       const previous = this.configs[id];
-      const next = { ...base, ...(previous?.financialTools ? { financialTools: previous.financialTools } : {}) };
-      if (previous?.url === base.url && previous.oauth) next.oauth = previous.oauth;
+      const candidate = previous && sameMcpTransportIdentity(previous, base, { includeOAuth: false })
+        ? { ...base, readTools: previous.readTools, writeTools: previous.writeTools, readResources: previous.readResources, ...(previous.oauth ? { oauth: previous.oauth } : {}), ...(previous.financialTools ? { financialTools: previous.financialTools } : {}) } : null;
+      const next = candidate && sameMcpTransportIdentity(previous, candidate) ? candidate : { ...clearMcpAccess(base), ...(previous?.financialTools ? { financialTools: previous.financialTools } : {}) };
       const merged = { ...this.configs, [id]: next };
       if (Object.keys(merged).length > MCP_LIMITS.servers || JSON.stringify(merged).length > MCP_LIMITS.configBytes) throw fail('Too many MCP servers or configuration too large.');
       this.configStore.write(merged); this.configs = merged;
@@ -480,11 +565,15 @@ export class McpManager {
     return this.exclusive(async () => {
       const current = this.configs[id];
       if (!current) throw fail('Unknown MCP server.', 404);
-      const oauth = mergeOAuth(current.oauth, patch);
-      const next = { ...current };
+      if (!object(patch)) throw fail('Invalid MCP OAuth state.');
+      const issuerChanged = oauthIssuerChanged(current, patch);
+      const baseOAuth = issuerChanged ? {} : current.oauth;
+      const oauth = mergeOAuth(baseOAuth, patch);
+      const next = issuerChanged ? clearMcpAccess(current) : { ...current };
       if (oauth) next.oauth = oauth; else delete next.oauth;
       const merged = { ...this.configs, [id]: next };
       this.configStore.write(merged); this.configs = merged;
+      if (issuerChanged) await this.disconnect(id);
       return oauth;
     });
   }

@@ -45,10 +45,46 @@ import { McpManager, McpConfigStore, mcpWritesWidened } from './src/mcp.js';
 import { McpOAuthBroker } from './src/mcp-oauth.js';
 import { SqliteStore } from './src/durable/store.js';
 import { DurableRuntime } from './src/durable/runtime.js';
+import { LocalWorkspaceSessions } from './src/local-session.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
 const host = '127.0.0.1';
+const canonicalHostnames = new Set([host, 'localhost']);
+const canonicalAuthorities = new Set([...canonicalHostnames].map(hostname => `${hostname}:${port}`));
+const canonicalOrigins = new Set([...canonicalHostnames].flatMap(hostname => [`http://${hostname}:${port}`, new URL(`http://${hostname}:${port}`).origin]));
+const normaliseAuthority = value => {
+  if (typeof value !== 'string' || value !== value.trim()) return null;
+  const match = value.toLowerCase().match(/^(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?$/);
+  if (!match || (match[2] && String(Number(match[2])) !== match[2])) return null;
+  const authorityPort = Number(match[2] || 80);
+  return `${match[1]}:${authorityPort}`;
+};
+const rawHeaderValues = (req, name) => {
+  const values = [];
+  for (let index = 0; index < (req.rawHeaders?.length || 0); index += 2) {
+    if (req.rawHeaders[index].toLowerCase() === name) values.push(req.rawHeaders[index + 1]);
+  }
+  return values;
+};
+const requestAuthorityFailure = (req, url) => {
+  if (Object.hasOwn(req.headers, 'x-forwarded-host')) return { status: 400, error: 'Forwarded host is not accepted.' };
+  const hostHeaders = rawHeaderValues(req, 'host');
+  if (hostHeaders.length !== 1) return { status: 400, error: 'Invalid request authority.' };
+  const requestHost = normaliseAuthority(hostHeaders[0]);
+  if (!canonicalAuthorities.has(requestHost)) return { status: 400, error: 'Invalid request authority.' };
+  const absoluteForm = /^[a-z][a-z0-9+.-]*:\/\//i.test(req.url);
+  if (absoluteForm) {
+    const targetAuthority = req.url.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i)?.[1];
+    const targetHost = normaliseAuthority(targetAuthority);
+    if (url.protocol !== 'http:' || url.username || url['pass' + 'word'] || url.hash || !canonicalAuthorities.has(targetHost) || targetHost !== requestHost) {
+      return { status: 400, error: 'Invalid request authority.' };
+    }
+    return null;
+  }
+  if (!req.url.startsWith('/') || req.url.startsWith('//')) return { status: 400, error: 'Invalid request authority.' };
+  return null;
+};
 const httpLimit = (name, fallback, min, max) => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value >= min && value <= max ? Math.round(value) : fallback;
@@ -64,6 +100,7 @@ const mcp = new McpManager({ configStore: new McpConfigStore(localSetup.director
 mcp.onWriteToolsChanged = ({ id, removed }) => {
   for (const tool of removed || []) engine.durableRuntime?.ledger.cancelUndispatched({ kind: 'standing', id: `mcp:${id}:${tool}` });
 };
+const workspaceSessions = new LocalWorkspaceSessions();
 const nativeBridge = new NativeSourceBridge();
 const currentSources = () => connectedSources(localSetup, { nativeBridge, baseUrl: `http://${host}:${port}` });
 const artifactConnectionForRuntime = (targetRuntime, targetEnv, id) => {
@@ -244,16 +281,32 @@ const simulationDisabledReason = stateHoldsRealEvents
   ? 'Simulation is disabled for a state that holds real events.'
   : 'Simulation is disabled in live mode.';
 
+const browserSecurityHeaders = {
+  'content-security-policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  'x-frame-options': 'DENY'
+};
 const json = (res, status, value) => {
   if (res.destroyed || res.writableEnded || res.headersSent) return false;
   try {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...browserSecurityHeaders });
     res.end(JSON.stringify(value));
     return true;
   } catch {
     if (!res.destroyed) res.destroy();
     return false;
   }
+};
+const requireWorkspaceSession = (req, res, { mutate = false } = {}) => {
+  const session = workspaceSessions.authorized(req);
+  if (!session) {
+    json(res, 401, { error: 'A local workspace session is required.' });
+    return null;
+  }
+  if (mutate && !workspaceSessions.csrfValid(req, session)) {
+    json(res, 403, { error: 'A valid workspace request token is required.' });
+    return null;
+  }
+  return session;
 };
 const escapeHtml = text => String(text).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
@@ -855,6 +908,11 @@ async function handleHttpRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${host}:${port}`); }
   catch { return json(res, 400, { error: 'Invalid request target.' }); }
+  const authorityFailure = requestAuthorityFailure(req, url);
+  if (authorityFailure) {
+    res.setHeader('connection', 'close');
+    return json(res, authorityFailure.status, { error: authorityFailure.error });
+  }
   try {
     if (url.pathname === GITHUB_WEBHOOK_PATH) {
       // The only externally POSTable route. It authenticates the raw body
@@ -866,6 +924,8 @@ async function handleHttpRequest(req, res) {
       // below. Returning the bare promise would bypass that catch.
       return await githubWebhooks.handle(req, res);
     }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/') && req.headers.origin && !canonicalOrigins.has(req.headers.origin.toLowerCase())) return json(res, 403, { error: 'Cross-origin requests are not allowed' });
+    if (req.method === 'GET' && (url.pathname.startsWith('/api/') && url.pathname !== '/api/health' || url.pathname.startsWith('/documents/')) && !requireWorkspaceSession(req, res)) return;
     if (req.method === 'GET' && url.pathname === '/api/health') {
       return json(res, 200, {
         ok: true,
@@ -989,7 +1049,7 @@ async function handleHttpRequest(req, res) {
         }
         // Recheck after a native read: disconnecting while it ran revokes delivery.
         if (workspaceChanging || localSetup.getNativeSource(source).scopeId !== grant.scopeId || !runtime.connectors.some(item => item.id === source && item.live)) throw new Error('Unavailable');
-        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'" });
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...browserSecurityHeaders, 'content-security-policy': "default-src 'none'; frame-ancestors 'none'" });
         return res.end(content);
       } catch { return json(res, 409, { error: 'The selected document could not be read. Check its current access and observe again.', code: 'LOCAL_DOCUMENT_UNAVAILABLE' }); }
     }
@@ -1017,6 +1077,7 @@ async function handleHttpRequest(req, res) {
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/stream') {
+      for (const [name, value] of Object.entries(browserSecurityHeaders)) res.setHeader(name, value);
       const accepted = sseHub.add(req, res, engine.publicState());
       if (accepted && hasGuidedSimulation() && simulationCanStart() && !demoStarted) {
         demoStarted = true;
@@ -1034,12 +1095,13 @@ async function handleHttpRequest(req, res) {
       const id = url.pathname.split('/')[2];
       const doc = store.state.documents[id];
       if (!doc) return json(res, 404, { error: 'Document not found' });
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...browserSecurityHeaders });
       return res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(doc.title)} · simulated document</title><style>body{max-width:780px;margin:60px auto;padding:0 24px;background:#f7f7f3;color:#192528;font:16px/1.7 ui-sans-serif,system-ui}a{color:#146b66}header{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#657878}pre{white-space:pre-wrap;font:inherit;background:white;border:1px solid #e3e6e0;border-radius:16px;padding:35px}small{color:#657878}</style><header>Local simulation · document version ${doc.version}</header><p><a href="/">← Back to Unprompted</a></p><pre>${escapeHtml(doc.content)}</pre><small>This is a locally simulated document. It is not a shared cloud document.</small></html>`);
     }
     if (req.method === 'POST') {
       const origin = req.headers.origin;
-      if (origin && origin !== `http://${host}:${port}` && origin !== `http://localhost:${port}`) return json(res, 403, { error: 'Cross-origin requests are not allowed' });
+      if (origin && !canonicalOrigins.has(origin.toLowerCase())) return json(res, 403, { error: 'Cross-origin requests are not allowed' });
+      if (!requireWorkspaceSession(req, res, { mutate: true })) return;
       const body = await readJsonBody(req, httpBodyLimits);
       if (workspaceChanging) return json(res, 409, { error: 'Your workspace connection is being updated. Try again shortly.', code: 'WORKSPACE_CONNECTING' });
 
@@ -1301,10 +1363,12 @@ async function handleHttpRequest(req, res) {
         return json(res, 200, { mcp: result, setup: publicSetupStatus() });
       }
 
-      const nativeRoute = url.pathname.match(/^\/api\/setup\/local-sources\/(local_files|apple_notes|apple_reminders|apple_calendar|apple_mail|apple_contacts)\/(select|forget|remove-scope)$/);
+      const nativeRoute = url.pathname.match(/^\/api\/setup\/local-sources\/(local_files|apple_notes|apple_reminders|apple_calendar|apple_mail|apple_contacts)\/(select|select-path|forget|remove-scope)$/);
       if (nativeRoute) {
         const [, id, operation] = nativeRoute;
         if (demoMode) return json(res, 409, { error: 'Open your persistent workspace to connect local sources.', code: 'DISPOSABLE_DEMO' });
+        if (operation === 'select-path' && id !== 'local_files') return json(res, 400, { error: 'Use the native folder picker to select local files.', code: 'NATIVE_PICKER_REQUIRED' });
+        if (operation === 'select' && id === 'local_files' && typeof body?.path === 'string') return json(res, 400, { error: 'The native folder picker does not accept caller-supplied paths.', code: 'NATIVE_PICKER_REQUIRED' });
         if (nativeSelectionBusy || modelSetupBusy) return json(res, 409, { error: 'A source selection or model update is already open.', code: 'SOURCE_BUSY' });
         if (id !== 'local_files' && nativeBridge.platform !== 'darwin') return json(res, 400, { error: 'Calendar, Mail, Contacts, Notes, and Reminders require macOS.', code: 'UNSUPPORTED' });
         const controller = new AbortController();
@@ -1325,7 +1389,7 @@ async function handleHttpRequest(req, res) {
           } else {
             let selection;
             if (id === 'local_files') {
-              const paths = typeof body?.path === 'string' ? [body.path] : (await nativeBridge.chooseFiles({ locale: body?.locale, signal: controller.signal })).paths;
+              const paths = operation === 'select-path' ? [body?.path] : (await nativeBridge.chooseFiles({ locale: body?.locale, signal: controller.signal })).paths;
               if (!Array.isArray(paths) || !paths.length || paths.length > 10) return json(res, 400, { error: 'Select up to 10 specific local folders.' });
               let roots;
               try { roots = mergeLocalRoots(saved.roots, paths, randomUUID); }
@@ -1686,9 +1750,10 @@ async function handleHttpRequest(req, res) {
       return json(res, 404, { error: 'Endpoint not found' });
     }
     if (req.method === 'GET' && (url.pathname === '/' || ['/calm-controls.js', '/calm-controls-model.js', '/observation-panel.js', '/app.js', '/realtime-panel.js', '/realtime-panel.css', '/model-controls.js', '/source-health.js', '/i18n.js', '/ux-state.js', '/dom-state.js', '/interactions.js', '/workspace.js', '/workspace-model.js', '/memory-space.js', '/memory-space-model.js', '/appearance.js', '/appearance-model.js', '/mcp.js', '/durable.js', '/artifacts.js', '/source-offers.js', '/styles.css', '/interactions.css', '/workspace.css', '/mcp.css', '/durable.css', '/redesign.css', '/workbench.css', '/page-focus.css', '/design-system.css', '/page-focus.js', '/calm-ui.js', '/memory-space.css', '/select-menu.js', '/marks/gmail.svg', '/marks/github.svg', '/marks/slack.svg', '/marks/notion.svg'].includes(url.pathname))) {
+      if (url.pathname === '/') workspaceSessions.bootstrap(req, res);
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
-      res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...browserSecurityHeaders });
       const stream = fs.createReadStream(path.join(root, 'public', file));
       stream.once('error', () => { if (!res.destroyed) res.destroy(); });
       res.once('close', () => stream.destroy());

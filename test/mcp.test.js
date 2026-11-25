@@ -354,6 +354,72 @@ test('re-importing the same stdio server keeps its secret and empty permission l
   assert.equal(configStore.get().local, undefined);
 });
 
+test('MCP stdio import clears permissions and environment when command, args, or cwd changes', async t => {
+  const identityChanges = [
+    ['command', { command: 'replacement-command' }],
+    ['args', { args: [fixturePath, '--stdio', '--replacement'] }],
+    ['cwd', { cwd: path.dirname(fixturePath) }]
+  ];
+  for (const [field, change] of identityChanges) {
+    const { manager, configStore } = managerFor(t);
+    const original = { ...stdioConfig, enabled: false, cwd: process.cwd() };
+    await manager.import({ mcpServers: { local: original } }, { allowDeclaredRead: true });
+    await manager.update('local', { readTools: ['lookup'], writeTools: ['write_item'], readResources: ['a'.repeat(64)] });
+    await manager.import({ mcpServers: { local: { command: original.command, args: original.args, cwd: original.cwd, enabled: false, ...change } } }, { allowDeclaredRead: true });
+    const saved = configStore.get().local;
+    assert.deepEqual(saved[field], change[field], `${field} change is stored`);
+    assert.equal(saved.enabled, false, `${field} change disables reconnect until re-enabled`);
+    assert.equal(saved.allowDeclaredRead, false, `${field} change revokes declared read access`);
+    assert.deepEqual(saved.env, {}, `${field} change does not inherit private environment values`);
+    assert.deepEqual(saved.readTools, [], `${field} change clears read grants`);
+    assert.deepEqual(saved.writeTools, [], `${field} change clears write grants`);
+    assert.deepEqual(saved.readResources, [], `${field} change clears resource grants`);
+  }
+});
+
+test('MCP HTTP import clears permissions and headers when origin or path changes', async t => {
+  const identityChanges = [
+    ['origin', 'https://replacement.example.test/mcp'],
+    ['path', 'https://mcp.example.test/v2/mcp']
+  ];
+  for (const [field, url] of identityChanges) {
+    const { manager, configStore } = managerFor(t);
+    const original = { type: 'http', url: 'https://mcp.example.test/mcp', enabled: false, headers: { Authorization: 'Bearer fixture-http-token' } };
+    await manager.import({ mcpServers: { remote: original } }, { allowDeclaredRead: true });
+    await manager.update('remote', { readTools: ['lookup'], writeTools: ['write_item'], readResources: ['b'.repeat(64)] });
+    await manager.import({ mcpServers: { remote: { type: 'http', url, enabled: false } } }, { allowDeclaredRead: true });
+    const saved = configStore.get().remote;
+    assert.equal(new URL(saved.url).origin === new URL(original.url).origin, field === 'path');
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.allowDeclaredRead, false);
+    assert.deepEqual(saved.headers, {});
+    assert.deepEqual(saved.readTools, []);
+    assert.deepEqual(saved.writeTools, []);
+    assert.deepEqual(saved.readResources, []);
+  }
+});
+
+test('changing an MCP OAuth issuer drops saved credentials, permissions, and connection', async t => {
+  const { manager, configStore } = managerFor(t);
+  await manager.import({ mcpServers: { remote: { type: 'http', url: 'https://mcp.example.test/mcp', enabled: false } } }, { allowDeclaredRead: true });
+  await manager.update('remote', { readTools: ['lookup'], writeTools: ['write_item'], readResources: ['c'.repeat(64)] });
+  await manager.writeOAuth('remote', {
+    issuer: 'https://issuer-one.example.test',
+    clientInformation: { client_id: 'fixture-client' },
+    discoveryState: { authorizationServerUrl: 'https://issuer-one.example.test' }
+  });
+  manager.connections.set('remote', { controller: new AbortController() });
+  await manager.writeOAuth('remote', { issuer: 'https://issuer-two.example.test' });
+  const saved = configStore.get().remote;
+  assert.deepEqual(saved.oauth, { issuer: 'https://issuer-two.example.test' });
+  assert.equal(saved.enabled, false);
+  assert.equal(saved.allowDeclaredRead, false);
+  assert.deepEqual(saved.readTools, []);
+  assert.deepEqual(saved.writeTools, []);
+  assert.deepEqual(saved.readResources, []);
+  assert.equal(manager.connections.has('remote'), false);
+});
+
 test('an oversized MCP tool page stays connected and keeps the prefix that fits', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-mcp-'));
   const configStore = new McpConfigStore(directory);

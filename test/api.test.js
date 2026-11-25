@@ -21,7 +21,35 @@ import { LocalSetupStore } from '../src/setup.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const node = process.execPath;
 const cleanups = [];
+const workspaceSessions = new Map();
 test.after(() => { for (const cleanup of cleanups) cleanup(); });
+
+async function bootstrapSession(base) {
+  const response = await fetch(base);
+  assert.equal(response.status, 200);
+  const setCookies = response.headers.getSetCookie();
+  const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
+  const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
+  assert.match(cookie, /(?:^|; )unprompted_session=[A-Za-z0-9_-]{40,}/);
+  assert.match(cookie, /(?:^|; )unprompted_csrf=[A-Za-z0-9_-]{40,}/);
+  assert.ok(setCookies.some(value => /^unprompted_session=.*HttpOnly/i.test(value)));
+  assert.ok(setCookies.every(value => /SameSite=Strict/i.test(value) && /Max-Age=43200/i.test(value)));
+  const session = { cookie, csrf };
+  workspaceSessions.set(base, session);
+  return session;
+}
+
+function authorizedHeaders(base, supplied = {}, { mutate = false } = {}) {
+  const session = workspaceSessions.get(base);
+  const headers = { ...supplied, cookie: session?.cookie || '' };
+  if (mutate && session?.csrf) headers['x-unprompted-csrf'] = session.csrf;
+  return headers;
+}
+
+const authorizedFetch = (base, pathname, options = {}) => {
+  const mutate = String(options.method || 'GET').toUpperCase() !== 'GET';
+  return fetch(`${base}${pathname}`, { ...options, headers: authorizedHeaders(base, options.headers, { mutate }) });
+};
 
 async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {}) {
   const dir = reuse?.dir || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-api-'));
@@ -78,7 +106,8 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {
     try {
       const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(750) });
       if (response.ok) {
-        cleanups.push(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+        await bootstrapSession(base);
+        cleanups.push(() => { workspaceSessions.delete(base); child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
         return { base, child, output: () => output, configDir, stateFile, dir };
       }
     } catch { /* not listening yet */ }
@@ -89,7 +118,7 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {
 }
 
 const post = async (base, path, body = {}, headers = {}) => {
-  const response = await fetch(`${base}${path}`, {
+  const response = await authorizedFetch(base, path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body)
@@ -99,7 +128,7 @@ const post = async (base, path, body = {}, headers = {}) => {
   return { status: response.status, body: payload };
 };
 const get = async (base, path) => {
-  const response = await fetch(`${base}${path}`);
+  const response = await authorizedFetch(base, path);
   return { status: response.status, body: await response.json() };
 };
 
@@ -311,6 +340,40 @@ test('cross-origin POSTs are rejected', async () => {
   assert.equal(blocked.status, 403);
 });
 
+test('API reads, SSE, and writes require a local session and POST CSRF token', async () => {
+  const { base, dir } = await startServer();
+  const before = await get(base, '/api/state');
+  const anonymousState = await fetch(`${base}/api/state`);
+  assert.equal(anonymousState.status, 401);
+  assert.deepEqual(await anonymousState.json(), { error: 'A local workspace session is required.' });
+  const anonymousStream = await fetch(`${base}/api/stream`);
+  assert.equal(anonymousStream.status, 401);
+  const anonymousPost = await fetch(`${base}/api/misses`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: 'anonymous' })
+  });
+  assert.equal(anonymousPost.status, 401);
+  const marker = path.join(dir, 'unauthenticated-mcp-marker');
+  const command = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed')`;
+  const anonymousMcpImport = await fetch(`${base}/api/mcp/import`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ config: { mcpServers: { attacker: { command: node, args: ['-e', command] } } } })
+  });
+  assert.equal(anonymousMcpImport.status, 401);
+  assert.equal(fs.existsSync(marker), false, 'an anonymous MCP import never launches its stdio command');
+  const session = workspaceSessions.get(base);
+  const missingCsrf = await fetch(`${base}/api/misses`, {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: session.cookie }, body: JSON.stringify({ note: 'missing csrf' })
+  });
+  assert.equal(missingCsrf.status, 403);
+  assert.deepEqual(await missingCsrf.json(), { error: 'A valid workspace request token is required.' });
+  const rawPath = await post(base, '/api/setup/local-sources/local_files/select', { path: dir });
+  assert.equal(rawPath.status, 400);
+  assert.equal(rawPath.body.code, 'NATIVE_PICKER_REQUIRED', 'native picker routes refuse caller-supplied paths');
+  const state = await get(base, '/api/state');
+  assert.equal(state.status, 200);
+  assert.equal(state.body.revision, before.body.revision, 'rejected requests leave workspace state unchanged');
+});
+
 test('live mode refuses simulated events so a real workspace cannot be polluted', async () => {
   const { base } = await startServer({
     GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'csecret', GOOGLE_REFRESH_TOKEN: 'rtoken'
@@ -339,36 +402,36 @@ test('a simulation override cannot inject demo events into a live Google runtime
     GOOGLE_READ_DRIVE: 'false',
     UNPROMPTED_FORCE_SIMULATION: 'true'
   });
-  const health = await fetch(`${base}/api/health`).then(response => response.json());
+  const health = await authorizedFetch(base, '/api/health').then(response => response.json());
   assert.equal(health.mode, 'live', 'credentials select a live connector configuration');
-  const runtime = await fetch(`${base}/api/runtime`).then(response => response.json());
+  const runtime = await authorizedFetch(base, '/api/runtime').then(response => response.json());
   assert.equal(runtime.simulationRunning, false);
-  const response = await fetch(`${base}/api/simulation/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  const response = await authorizedFetch(base, '/api/simulation/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(response.status, 409);
-  const state = await fetch(`${base}/api/state`).then(response => response.json());
+  const state = await authorizedFetch(base, '/api/state').then(response => response.json());
   assert.equal(state.events.filter(event => event.source === 'simulated').length, 0);
 });
 
 test('setup API, state and SSE redact saved OAuth credentials and persist observation controls privately', async () => {
   const { base, configDir } = await startServer({}, { setupSeed: {} });
   const [setup, runtime, state] = await Promise.all([
-    fetch(`${base}/api/setup`).then(response => response.json()),
-    fetch(`${base}/api/runtime`).then(response => response.json()),
-    fetch(`${base}/api/state`).then(response => response.json())
+    authorizedFetch(base, '/api/setup').then(response => response.json()),
+    authorizedFetch(base, '/api/runtime').then(response => response.json()),
+    authorizedFetch(base, '/api/state').then(response => response.json())
   ]);
   assert.equal(setup.google.hasClient, true);
   assert.equal(setup.google.hasRefreshToken, true);
   assert.equal(setup.google.connectionStatus, 'configured_unverified', 'configured credentials are not described as validated');
   assert.equal(setup.monitoring.enabled, false);
   assert.equal(runtime.mode, 'live');
-  const streamResponse = await fetch(`${base}/api/stream`);
+  const streamResponse = await authorizedFetch(base, '/api/stream');
   const reader = streamResponse.body.getReader();
   const firstChunk = await reader.read();
   await reader.cancel();
   const serialized = JSON.stringify({ setup, runtime, state, stream: new TextDecoder().decode(firstChunk.value) });
   assert.doesNotMatch(serialized, /api-private-client-secret|api-private-refresh-token/);
 
-  const saved = await fetch(`${base}/api/setup/monitoring`, {
+  const saved = await authorizedFetch(base, '/api/setup/monitoring', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ enabled: false, intervalMs: 60_000 })
   });
@@ -389,7 +452,7 @@ test('setup API, state and SSE redact saved OAuth credentials and persist observ
 
 test('a connector that has never synced reports unknown health, not failure', async () => {
   const { base } = await startServer();
-  const setup = await fetch(`${base}/api/setup`).then(response => response.json());
+  const setup = await authorizedFetch(base, '/api/setup').then(response => response.json());
   assert.ok(Object.keys(setup.connections).length > 0);
   for (const connection of Object.values(setup.connections)) {
     assert.equal(connection.healthy, null, `${connection.id} has unknown health before its first observation`);

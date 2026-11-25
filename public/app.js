@@ -32,6 +32,11 @@ let stateStream = null;
 const expandedTasks = new Set();
 const nativeCopy = (zh, en) => getLocale() === 'en' ? en : zh;
 const googleSearch = { account: null, sequence: 0, next: null, source: null, query: null };
+function requestHeaders(headers = {}) {
+  const csrf = document.cookie.split(';').map(item => item.trim().split('='))
+    .find(([name]) => name === 'unprompted_csrf')?.[1];
+  return { ...headers, ...(csrf ? { 'x-unprompted-csrf': decodeURIComponent(csrf) } : {}) };
+}
 
 function updateGoogleSearchAvailability() {
   const panel = byId('googleSearchPanel'), form = byId('googleSearchForm');
@@ -1220,7 +1225,7 @@ document.addEventListener('submit', async event => {
   const form = event.target.closest('[data-native-path-form]'); if (!form) return;
   event.preventDefault(); if (setupBusy) return; setupBusy = true;
   const button = form.querySelector('button'); button.disabled = true;
-  try { await postJSON('/api/setup/local-sources/local_files/select', { path: new FormData(form).get('path') }); await refreshSetup({ quiet: true }); await refreshState(); }
+  try { await postJSON('/api/setup/local-sources/local_files/select-path', { path: new FormData(form).get('path') }); await refreshSetup({ quiet: true }); await refreshState(); }
   catch (error) { toast(copy(error.message), true); }
   finally { setupBusy = false; button.disabled = false; }
 });
@@ -1772,14 +1777,14 @@ function openTask(id) {
 }
 
 async function postJSON(path, payload = {}) {
-  const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const response = await fetch(path, { method: 'POST', headers: requestHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(payload) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || copy('操作未完成，请稍后再试。'));
   return result;
 }
 
 async function post(path, payload = {}) {
-  const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const response = await fetch(path, { method: 'POST', headers: requestHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(payload) });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error || 'Request failed'), { code: result.code, status: response.status });
   return result;
@@ -2126,7 +2131,7 @@ document.addEventListener('click', async event => {
     if (corrections.includes(label)) Object.assign(payload, { scope, relatedTaskId });
     const response = await fetch(ui`/api/tasks/${encodeURIComponent(button.dataset.id)}/feedback`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: requestHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify(payload)
     });
     const result = await response.json();
@@ -2195,7 +2200,7 @@ document.addEventListener('click', async event => {
   busy = true;
   button.disabled = true;
   try {
-    const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    const response = await fetch(path, { method: 'POST', headers: requestHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(payload) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'Request failed');
     toast(decisionMessages[kind] || 'Done.');
