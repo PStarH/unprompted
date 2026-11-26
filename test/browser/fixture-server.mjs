@@ -4,12 +4,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createBootstrapToken } from '../../src/local-session.js';
 
 const sessions = new Map();
 
-export async function bootstrapFixtureSession(base) {
-  const response = await fetch(base);
-  if (!response.ok) throw new Error(`Fixture session bootstrap failed: ${response.status}`);
+export async function bootstrapFixtureSession(base, capability) {
+  const bootstrapUrl = capability?.startsWith('http') ? capability : `${base}/?bootstrap=${encodeURIComponent(capability || '')}`;
+  const response = await fetch(bootstrapUrl, { redirect: 'manual' });
+  if (response.status !== 303) throw new Error(`Fixture session bootstrap failed: ${response.status}`);
   const setCookies = response.headers.getSetCookie();
   const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
   const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
@@ -32,6 +34,8 @@ export async function fixtureFetch(base, route, options = {}) {
 export async function startFixtureServer({ demo = false, desktop = false, ruleDemo = true, root: suppliedRoot = null, nodeArgs = [], serverEnv = {}, directory: suppliedDirectory = null } = {}) {
   const root = suppliedRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const directory = suppliedDirectory || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-browser-'));
+  const bootstrapToken = createBootstrapToken();
+  const browserBootstrapToken = createBootstrapToken();
   const reservation = net.createServer();
   await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
   const port = reservation.address().port;
@@ -41,7 +45,8 @@ export async function startFixtureServer({ demo = false, desktop = false, ruleDe
     cwd: root, env: { ...env, PORT: String(port), UNPROMPTED_FORCE_SIMULATION: String(ruleDemo), ...(ruleDemo ? { UNPROMPTED_SHADOW_MODE: desktop ? 'true' : 'false' } : {}),
       UNPROMPTED_DEMO_MODE: String(demo && !desktop), UNPROMPTED_DESKTOP_APP: desktop ? '1' : '0',
       UNPROMPTED_CONFIG_DIR: path.join(directory, 'config'), UNPROMPTED_STATE_FILE: path.join(directory, 'state.json'),
-      UNPROMPTED_GOOGLE_DESKTOP_CLIENT_FILE: path.join(directory, 'no-google-client.json'), ...serverEnv },
+      UNPROMPTED_GOOGLE_DESKTOP_CLIENT_FILE: path.join(directory, 'no-google-client.json'), ...serverEnv,
+      UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken, UNPROMPTED_UI_BOOTSTRAP_TOKEN: browserBootstrapToken },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let log = '';
@@ -71,8 +76,8 @@ export async function startFixtureServer({ demo = false, desktop = false, ruleDe
       try {
         const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(500) });
         if (response.ok) {
-          await bootstrapFixtureSession(base);
-          return { base, close: async () => { sessions.delete(base); await close(); }, directory, processId: child.pid, log: () => log };
+          await bootstrapFixtureSession(base, bootstrapToken);
+          return { base, bootstrapUrl: `${base}/?bootstrap=${encodeURIComponent(browserBootstrapToken)}`, close: async () => { sessions.delete(base); await close(); }, directory, processId: child.pid, log: () => log };
         }
       } catch { /* wait for the isolated server */ }
       await new Promise(resolve => setTimeout(resolve, 100));

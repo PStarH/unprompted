@@ -27,7 +27,7 @@ try {
   fixture = await startFixtureServer({ ruleDemo: false, directory });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('.memory-search-result').first().waitFor();
   assert.equal(await page.locator('.memory-search-result').count(), 5);
   assert.equal(await page.locator('.memory-space-graph').count(), 0);

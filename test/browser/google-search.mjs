@@ -10,7 +10,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US' });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#sources');
+  await page.goto(fixture.bootstrapUrl + '#sources');
   await page.locator('#languageSelect').selectOption('en');
   // The Sources page shows one focus tab at a time; enter Search through the
   // visible public tab that controls the panel instead of waiting on a hidden panel.

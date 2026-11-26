@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalWorkspaceSessions, SESSION_COOKIE, CSRF_COOKIE } from '../src/local-session.js';
 
+const BOOTSTRAP_TOKEN = 'b'.repeat(43);
+
 function responseStub() {
   return { headers: {}, setHeader(name, value) { this.headers[name.toLowerCase()] = value; } };
 }
@@ -16,9 +18,9 @@ function cookieValue(setCookies, name) {
 }
 
 test('bootstrap issues an HttpOnly session and a same-site CSRF cookie', () => {
-  const sessions = new LocalWorkspaceSessions();
+  const sessions = new LocalWorkspaceSessions({ bootstrapToken: BOOTSTRAP_TOKEN });
   const response = responseStub();
-  const session = sessions.bootstrap(request(), response);
+  const session = sessions.bootstrap(request(), response, { capability: BOOTSTRAP_TOKEN });
   const setCookies = response.headers['set-cookie'];
   assert.equal(setCookies.length, 2);
   assert.match(setCookies.find(value => value.startsWith(`${SESSION_COOKIE}=`)), /HttpOnly/);
@@ -29,9 +31,9 @@ test('bootstrap issues an HttpOnly session and a same-site CSRF cookie', () => {
 });
 
 test('mutations require the CSRF token bound to the current session', () => {
-  const sessions = new LocalWorkspaceSessions();
+  const sessions = new LocalWorkspaceSessions({ bootstrapToken: BOOTSTRAP_TOKEN });
   const response = responseStub();
-  const session = sessions.bootstrap(request(), response);
+  const session = sessions.bootstrap(request(), response, { capability: BOOTSTRAP_TOKEN });
   const authorized = { headers: { cookie: `${SESSION_COOKIE}=${session.id}; ${CSRF_COOKIE}=${session.csrf}`, 'x-unprompted-csrf': session.csrf } };
   assert.equal(sessions.csrfValid(authorized, sessions.authorized(authorized)), true);
   assert.equal(sessions.csrfValid({ headers: { 'x-unprompted-csrf': session.csrf } }, session), true);
@@ -41,35 +43,43 @@ test('mutations require the CSRF token bound to the current session', () => {
 });
 
 test('duplicate and malformed cookie names do not authenticate', () => {
-  const sessions = new LocalWorkspaceSessions();
+  const sessions = new LocalWorkspaceSessions({ bootstrapToken: BOOTSTRAP_TOKEN });
   const response = responseStub();
-  const session = sessions.bootstrap(request(), response);
+  const session = sessions.bootstrap(request(), response, { capability: BOOTSTRAP_TOKEN });
   assert.equal(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${session.id}; ${SESSION_COOKIE}=attacker` } }), null);
   assert.ok(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${session.id}; broken` } }));
   assert.equal(sessions.authorized({ headers: { authorization: `Bearer ${session.id}x` } }), null);
 });
 
-test('expired sessions are rejected and bootstrap rotates both capabilities', () => {
+test('expired sessions are rejected without a fresh startup capability', () => {
   let now = 1_000;
-  const sessions = new LocalWorkspaceSessions({ now: () => now, ttlMs: 10 });
+  const sessions = new LocalWorkspaceSessions({ now: () => now, ttlMs: 10, bootstrapToken: BOOTSTRAP_TOKEN });
   const firstResponse = responseStub();
-  const first = sessions.bootstrap(request(), firstResponse);
+  const first = sessions.bootstrap(request(), firstResponse, { capability: BOOTSTRAP_TOKEN });
   now += 11;
   assert.equal(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${first.id}` } }), null);
   const nextResponse = responseStub();
-  const next = sessions.bootstrap(request(`${SESSION_COOKIE}=${first.id}; ${CSRF_COOKIE}=${first.csrf}`), nextResponse);
-  assert.notEqual(next.id, first.id);
-  assert.notEqual(next.csrf, first.csrf);
-  assert.equal(nextResponse.headers['set-cookie'].length, 2);
+  assert.equal(sessions.bootstrap(request(`${SESSION_COOKIE}=${first.id}; ${CSRF_COOKIE}=${first.csrf}`), nextResponse), null);
+  assert.equal(nextResponse.headers['set-cookie'], undefined);
 });
 
 test('session table evicts the oldest capability at its configured bound', () => {
   let now = 0;
-  const sessions = new LocalWorkspaceSessions({ now: () => now++, ttlMs: 1000, maxSessions: 2 });
-  const first = sessions.bootstrap(request(), responseStub());
-  const second = sessions.bootstrap(request(), responseStub());
-  const third = sessions.bootstrap(request(), responseStub());
+  const firstToken = 'c'.repeat(43), secondToken = 'd'.repeat(43), thirdToken = 'e'.repeat(43);
+  const sessions = new LocalWorkspaceSessions({ now: () => now++, ttlMs: 1000, maxSessions: 2, bootstrapTokens: [firstToken, secondToken, thirdToken] });
+  const first = sessions.bootstrap(request(), responseStub(), { capability: firstToken });
+  const second = sessions.bootstrap(request(), responseStub(), { capability: secondToken });
+  const third = sessions.bootstrap(request(), responseStub(), { capability: thirdToken });
   assert.equal(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${first.id}` } }), null);
   assert.ok(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${second.id}` } }));
   assert.ok(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${third.id}` } }));
+});
+
+test('a startup capability is required once and cannot be replayed', () => {
+  const sessions = new LocalWorkspaceSessions({ bootstrapToken: BOOTSTRAP_TOKEN });
+  assert.equal(sessions.bootstrap(request(), responseStub()), null);
+  const first = sessions.bootstrap(request(), responseStub(), { capability: BOOTSTRAP_TOKEN });
+  assert.ok(first);
+  assert.equal(sessions.bootstrap(request(), responseStub(), { capability: BOOTSTRAP_TOKEN }), null);
+  assert.ok(sessions.authorized({ headers: { cookie: `${SESSION_COOKIE}=${first.id}` } }));
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A disposable, credential-free demo. Normal mode keeps its read-only defaults.
 import { spawn } from 'node:child_process';
+import { createBootstrapToken } from '../src/local-session.js';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -11,16 +12,15 @@ import { DEMO_MEMORY_LIMIT } from '../src/demo-memories.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEMO_USAGE = `Usage: npm run demo -- [--port 4173] [--memories 0..${DEMO_MEMORY_LIMIT}] [--no-open | --open]`;
 
-async function localSessionHeaders(base, timeoutMs = 15_000) {
+async function waitForDemoServer(base, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(base, { signal: AbortSignal.timeout(500) });
-      if (!response.ok) throw new Error(`The local workspace page returned ${response.status}.`);
-      const cookies = response.headers.getSetCookie().map(value => value.split(';', 1)[0]);
-      if (!cookies.some(value => value.startsWith('unprompted_session='))) throw new Error('The local workspace session was not initialized.');
-      return { cookie: cookies.join('; ') };
+      const response = await fetch(`${base}api/health`, { signal: AbortSignal.timeout(500) });
+      const health = response.ok ? await response.json() : null;
+      if (health?.ok && health.mode === 'simulation' && health.mailProvider === 'simulated' && !health.shadow) return;
+      throw new Error(`The demo server reported an unexpected health state (${response.status}).`);
     } catch (error) {
       lastError = error;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -77,9 +77,12 @@ export async function launchDemo(args = process.argv.slice(2)) {
   let { requested, strict, openBrowser, memoryCount } = options;
   const port = await chooseDemoPort(Number(requested), { strict });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-demo-'));
+  const bootstrapToken = createBootstrapToken();
+  const bootstrapUrl = `http://127.0.0.1:${port}/?bootstrap=${encodeURIComponent(bootstrapToken)}`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GOOGLE_|UNPROMPTED_)/i.test(key)));
   Object.assign(env, {
     PORT: String(port), UNPROMPTED_DEMO_MODE: 'true',
+    UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken,
     UNPROMPTED_CONFIG_DIR: path.join(directory, 'config'),
     UNPROMPTED_STATE_FILE: path.join(directory, 'state.json'),
     UNPROMPTED_SHADOW_MODE: 'false', UNPROMPTED_FORCE_SIMULATION: 'true',
@@ -107,20 +110,11 @@ export async function launchDemo(args = process.argv.slice(2)) {
   });
   const base = `http://127.0.0.1:${port}/`;
   try {
-    const sessionHeaders = await localSessionHeaders(base);
-    const deadline = Date.now() + 15_000;
-    let ready = false;
-    while (!exited && !stopping && Date.now() < deadline) {
-      try {
-        const response = await fetch(base + 'api/runtime', { headers: sessionHeaders, signal: AbortSignal.timeout(500) });
-        const report = response.ok ? await response.json() : null;
-        if (report?.demo?.enabled && report.mode === 'simulation' && report.mailProvider === 'simulated' && !report.shadow) { ready = true; break; }
-      } catch { /* wait for this isolated server */ }
-      await new Promise(resolve => setTimeout(resolve, 75));
-    }
+    await waitForDemoServer(base);
+    const ready = !exited && !stopping;
     if (!ready && !stopping) throw new Error(spawnError ? `Cannot start: ${spawnError.message}` : 'The demo did not become ready. Try another port with --port 4180.');
     if (ready) {
-      console.log(`\nReady → ${base}`);
+      console.log(`\nReady → ${bootstrapUrl}`);
       console.log('Open the page to begin a 15-second story. No task prompt needed.');
       console.log('Review the reply → Send simulated reply → See the verified result.');
       console.log('中文界面：查看回复 → 发送模拟回复 → 查看核验结果。');
@@ -129,9 +123,9 @@ export async function launchDemo(args = process.argv.slice(2)) {
       console.log('Ctrl+C to stop. Your own workspace: npm start\n');
       if (openBrowser) {
         const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-        const browserArgs = process.platform === 'win32' ? ['/c', 'start', '', base] : [base];
+        const browserArgs = process.platform === 'win32' ? ['/c', 'start', '', bootstrapUrl] : [bootstrapUrl];
         const opener = spawn(command, browserArgs, { stdio: 'ignore', detached: process.platform !== 'win32' });
-        opener.on('error', () => console.log(`Open ${base} in your browser.`));
+        opener.on('error', () => console.log(`Open ${bootstrapUrl} in your browser.`));
         opener.unref();
       }
     }

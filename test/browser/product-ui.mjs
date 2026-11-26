@@ -26,7 +26,7 @@ function evaluate(expression) {
 }
 
 try {
-  run('open', fixture.base);
+  run('open', fixture.bootstrapUrl);
   opened = true;
   run('wait', '#demoJourney[data-phase="ready"]');
   const initial = evaluate(`({

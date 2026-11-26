@@ -45,11 +45,15 @@ import { McpManager, McpConfigStore, mcpWritesWidened } from './src/mcp.js';
 import { McpOAuthBroker } from './src/mcp-oauth.js';
 import { SqliteStore } from './src/durable/store.js';
 import { DurableRuntime } from './src/durable/runtime.js';
-import { LocalWorkspaceSessions } from './src/local-session.js';
+import { LocalWorkspaceSessions, createBootstrapToken } from './src/local-session.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
 const host = '127.0.0.1';
+const configuredBootstrapToken = process.env.UNPROMPTED_BOOTSTRAP_TOKEN;
+const configuredUiBootstrapToken = process.env.UNPROMPTED_UI_BOOTSTRAP_TOKEN;
+const bootstrapToken = configuredBootstrapToken || createBootstrapToken();
+const bootstrapUrl = `http://${host}:${port}/?bootstrap=${encodeURIComponent(bootstrapToken)}`;
 const canonicalHostnames = new Set([host, 'localhost']);
 const canonicalAuthorities = new Set([...canonicalHostnames].map(hostname => `${hostname}:${port}`));
 const canonicalOrigins = new Set([...canonicalHostnames].flatMap(hostname => [`http://${hostname}:${port}`, new URL(`http://${hostname}:${port}`).origin]));
@@ -100,7 +104,7 @@ const mcp = new McpManager({ configStore: new McpConfigStore(localSetup.director
 mcp.onWriteToolsChanged = ({ id, removed }) => {
   for (const tool of removed || []) engine.durableRuntime?.ledger.cancelUndispatched({ kind: 'standing', id: `mcp:${id}:${tool}` });
 };
-const workspaceSessions = new LocalWorkspaceSessions();
+const workspaceSessions = new LocalWorkspaceSessions({ bootstrapTokens: [bootstrapToken, configuredUiBootstrapToken].filter(Boolean) });
 const nativeBridge = new NativeSourceBridge();
 const currentSources = () => connectedSources(localSetup, { nativeBridge, baseUrl: `http://${host}:${port}` });
 const artifactConnectionForRuntime = (targetRuntime, targetEnv, id) => {
@@ -1751,7 +1755,17 @@ async function handleHttpRequest(req, res) {
       return json(res, 404, { error: 'Endpoint not found' });
     }
     if (req.method === 'GET' && (url.pathname === '/' || ['/calm-controls.js', '/calm-controls-model.js', '/observation-panel.js', '/app.js', '/realtime-panel.js', '/realtime-panel.css', '/model-controls.js', '/source-health.js', '/i18n.js', '/ux-state.js', '/dom-state.js', '/interactions.js', '/workspace.js', '/workspace-model.js', '/memory-space.js', '/memory-space-model.js', '/appearance.js', '/appearance-model.js', '/mcp.js', '/durable.js', '/artifacts.js', '/source-offers.js', '/styles.css', '/interactions.css', '/workspace.css', '/mcp.css', '/durable.css', '/redesign.css', '/workbench.css', '/page-focus.css', '/design-system.css', '/page-focus.js', '/calm-ui.js', '/memory-space.css', '/select-menu.js', '/marks/gmail.svg', '/marks/github.svg', '/marks/slack.svg', '/marks/notion.svg'].includes(url.pathname))) {
-      if (url.pathname === '/') workspaceSessions.bootstrap(req, res);
+      if (url.pathname === '/') {
+        const bootstrapValues = url.searchParams.getAll('bootstrap');
+        if (bootstrapValues.length > 1) return json(res, 400, { error: 'The local bootstrap capability is ambiguous.' });
+        const capability = bootstrapValues[0] || null;
+        const session = workspaceSessions.bootstrap(req, res, { capability });
+        if (!session) return json(res, 401, { error: 'A trusted local bootstrap is required.' });
+        if (capability) {
+          res.writeHead(303, { location: '/', 'cache-control': 'no-store', ...browserSecurityHeaders });
+          return res.end();
+        }
+      }
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...browserSecurityHeaders });
@@ -1804,6 +1818,7 @@ server.listen(port, host, async () => {
   await engine.whenSettled();
   if (shutdownPromise) return;
   console.log(`Unprompted listening at http://${host}:${port} (mode: ${runtime.mode}, mail provider: ${runtime.provider.kind})`);
+  if (!configuredBootstrapToken) console.log(`Open ${bootstrapUrl}`);
   console.log(runtime.report.note);
   if (!demoMode) void mcp.start().then(() => { if (!shutdownPromise) engine.investigateWithTools(); }).catch(() => console.error('MCP connections could not start. Review Connections.'));
   if (runtime.report.pendingConfiguration.length) console.log(`Missing configuration: ${runtime.report.pendingConfiguration.join(', ')}`);

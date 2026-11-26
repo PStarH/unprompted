@@ -12,7 +12,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
+  await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('#taskContent [data-select-task]').first().waitFor();
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);
   const views = ['home', 'activity', 'memory', 'sources', 'preferences'];

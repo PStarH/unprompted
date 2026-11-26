@@ -11,7 +11,7 @@ const checks = [], errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]').first().waitFor();
   // The interleaved record gains its follow-up rows once assessment finishes.
   await page.waitForFunction(() => document.querySelector('#demoJourney')?.dataset.phase === 'ready', null, { timeout: 40_000 });
@@ -66,7 +66,7 @@ try {
   assert.equal(await page.locator('#taskStatusFilter').inputValue(), 'working');
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);
   await page.locator('#taskStatusFilter').evaluate(node => { node.value = 'all'; node.dispatchEvent(new Event('change', { bubbles: true })); });
-  await page.goto(fixture.base + '/#attention');
+  await page.goto(fixture.bootstrapUrl + '#attention');
   await page.waitForFunction(() => document.querySelector('#taskStatusFilter')?.value === 'attention');
   assert.equal(await page.locator('#viewAttention').count(), 0);
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);

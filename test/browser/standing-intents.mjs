@@ -25,7 +25,7 @@ try {
     }
     await memory.locator('[data-durable-add="intent"]').waitFor({ state: 'visible' });
   }
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await openStandingGoals();
   await page.locator('[data-durable-add="intent"]').click();
   const form = page.locator('[data-durable-form="intent"]');
@@ -76,7 +76,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('#durableDialog').open);
   fs.writeFileSync(filename, '# Lobby procedure\nKeep both emergency exits clear.');
   assert.equal((await page.request.post(fixture.base + '/api/connectors/sync', { data: {} })).status(), 200);
-  await page.goto(fixture.base + '/#home');
+  await page.goto(fixture.bootstrapUrl + '#home');
   const row = page.locator('#taskContent [data-task-card]').filter({ hasText: 'Review lobby safety' });
   await row.locator('[data-select-task]').click();
   await page.locator('[data-accept-prepared]').waitFor();

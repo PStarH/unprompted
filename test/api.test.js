@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import net from 'node:net';
 import { emptyState } from '../src/store.js';
 import { LocalSetupStore } from '../src/setup.js';
+import { createBootstrapToken } from '../src/local-session.js';
 
 /**
  * Integration tests against the real HTTP server.
@@ -25,9 +26,9 @@ const workspaceSessions = new Map();
 const platformNodeArgs = platform => ['--import', `data:text/javascript,${encodeURIComponent(`Object.defineProperty(process, 'platform', { value: '${platform}' });`)}`];
 test.after(() => { for (const cleanup of cleanups) cleanup(); });
 
-async function bootstrapSession(base) {
-  const response = await fetch(base);
-  assert.equal(response.status, 200);
+async function bootstrapSession(base, bootstrapToken) {
+  const response = await fetch(`${base}/?bootstrap=${encodeURIComponent(bootstrapToken)}`, { redirect: 'manual' });
+  assert.equal(response.status, 303);
   const setCookies = response.headers.getSetCookie();
   const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
   const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
@@ -56,6 +57,7 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null, node
   const dir = reuse?.dir || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-api-'));
   const configDir = reuse?.configDir || path.join(dir, 'config');
   const stateFile = reuse?.stateFile || path.join(dir, 'state.json');
+  const bootstrapToken = createBootstrapToken();
   if (setupSeed) {
     const setup = new LocalSetupStore({ filePath: path.join(configDir, 'setup.json') });
     setup.saveDesktopClientJson(JSON.stringify({ installed: {
@@ -88,7 +90,8 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null, node
       UNPROMPTED_SHADOW_MODE: 'false',
       // API contract fixtures deliberately use the explicit rule-only engine.
       UNPROMPTED_RULE_ONLY: 'true',
-      ...extraEnv
+      ...extraEnv,
+      UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -107,9 +110,9 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null, node
     try {
       const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(750) });
       if (response.ok) {
-        await bootstrapSession(base);
+        await bootstrapSession(base, bootstrapToken);
         cleanups.push(() => { workspaceSessions.delete(base); child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
-        return { base, child, output: () => output, configDir, stateFile, dir };
+        return { base, bootstrapUrl: `${base}/?bootstrap=${encodeURIComponent(bootstrapToken)}`, child, output: () => output, configDir, stateFile, dir };
       }
     } catch { /* not listening yet */ }
     await new Promise(resolve => setTimeout(resolve, 150));

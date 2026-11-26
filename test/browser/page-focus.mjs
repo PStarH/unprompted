@@ -11,7 +11,7 @@ const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#taskContent .field-focus-nav').waitFor();
   // Automatic grouping follows work out of an emptied section. A user's
   // explicit choice, including an empty section, survives refresh and reload.

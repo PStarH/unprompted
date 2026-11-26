@@ -51,10 +51,12 @@ test('the real demo launcher ignores inherited accounts, waits for a viewer, and
   const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   try {
     const deadline = Date.now() + 12_000;
-    while (!output.includes('Ready →') && Date.now() < deadline && child.exitCode === null) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.match(output, /Ready →/, output);
-    const base = `http://127.0.0.1:${port}`;
-    await bootstrapFixtureSession(base);
+     while (!output.includes('Ready →') && Date.now() < deadline && child.exitCode === null) await new Promise(resolve => setTimeout(resolve, 50));
+     assert.match(output, /Ready →/, output);
+     const base = `http://127.0.0.1:${port}`;
+     const bootstrapUrl = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+\/\?bootstrap=[A-Za-z0-9_-]+)/)?.[1];
+     assert.ok(bootstrapUrl, output);
+     await bootstrapFixtureSession(base, bootstrapUrl);
     const runtime = await (await fixtureFetch(base, '/api/runtime')).json();
     assert.equal(runtime.demo.enabled, true); assert.equal(runtime.mode, 'simulation');
     assert.equal(runtime.mailProvider, 'simulated'); assert.equal(runtime.shadow, false);

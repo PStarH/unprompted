@@ -26,7 +26,7 @@ try {
       // First load can lose the server too. A clear, localized retry must lead
       // back into the same real story without a full page refresh.
       await page.route('**/api/**', route => route.abort('failed'));
-      await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
+      await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
       await page.locator('#agentStatus [data-sync-state]').waitFor();
       assert.match(await page.locator('#agentStatus').innerText(), locale === 'zh-CN' ? /暂时无法连接工作空间/ : /Can't connect to the workspace yet/);
       await page.unroute('**/api/**');

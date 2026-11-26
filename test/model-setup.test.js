@@ -163,9 +163,11 @@ test('the persistent source launcher starts unconfigured without playing the rul
   try {
     const deadline = Date.now() + 12_000;
     while (!output.includes('Ready →') && child.exitCode === null && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-    const base = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+)\//)?.[1];
-    assert.ok(base, output);
-    await bootstrapFixtureSession(base);
+     const base = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+)\//)?.[1];
+     assert.ok(base, output);
+     const bootstrapUrl = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+\/\?bootstrap=[A-Za-z0-9_-]+)/)?.[1];
+     assert.ok(bootstrapUrl, output);
+     await bootstrapFixtureSession(base, bootstrapUrl);
     const runtime = await (await fixtureFetch(base, '/api/runtime')).json();
     assert.equal(runtime.reasoner.available, false);
     assert.equal(runtime.simulationRunning, false);

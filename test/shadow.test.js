@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootstrapFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
+import { createBootstrapToken } from '../src/local-session.js';
 import { JsonStore, emptyState } from '../src/store.js';
 import { WorkEngine } from '../src/engine.js';
 import { PermissionPolicy, PermissionDeniedError } from '../src/permissions.js';
@@ -483,6 +484,7 @@ async function startServer(extraEnv = {}, { seed = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-shadow-http-'));
   tempFiles.push(dir);
   const stateFile = path.join(dir, 'state.json');
+  const bootstrapToken = createBootstrapToken();
   if (seed) fs.writeFileSync(stateFile, JSON.stringify(seed, null, 2) + '\n');
   const port = 25000 + (process.pid % 10000) + Math.floor(Math.random() * 500);
   const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GOOGLE_|UNPROMPTED_)/i.test(key)));
@@ -492,10 +494,11 @@ async function startServer(extraEnv = {}, { seed = null } = {}) {
       ...inheritedEnv,
       PORT: String(port),
       UNPROMPTED_STATE_FILE: stateFile,
-      UNPROMPTED_CONFIG_DIR: path.join(dir, 'config'),
-      UNPROMPTED_GOOGLE_DESKTOP_CLIENT_FILE: path.join(dir, 'no-google-client.json'),
-      UNPROMPTED_FORCE_SIMULATION: 'true',
-      ...extraEnv
+       UNPROMPTED_CONFIG_DIR: path.join(dir, 'config'),
+       UNPROMPTED_GOOGLE_DESKTOP_CLIENT_FILE: path.join(dir, 'no-google-client.json'),
+       UNPROMPTED_FORCE_SIMULATION: 'true',
+       ...extraEnv,
+       UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -508,7 +511,7 @@ async function startServer(extraEnv = {}, { seed = null } = {}) {
     try {
       const response = await fetch(`${base}/api/health`);
       if (response.ok) {
-        await bootstrapFixtureSession(base);
+         await bootstrapFixtureSession(base, bootstrapToken);
         cleanups.push(() => child.kill('SIGKILL'));
         return { base, output: () => output, stateFile };
       }

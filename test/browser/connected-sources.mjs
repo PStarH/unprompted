@@ -27,7 +27,7 @@ await context.route('https://login.microsoftonline.com/common/oauth2/v2.0/author
   return route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Scripted provider consent</title><form action="${callback.href}"><input name="state" value="${authorize.searchParams.get('state')}"><input name="code" value="fixture-code"><button id="grant">Confirm selected access</button></form>` });
 });
 try {
-  await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
+  await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
   const home = page.locator('#connectionCatalogHome'); await home.waitFor();
   const native = (await (await page.request.get(fixture.base + '/api/setup')).json()).localSources;
   const offered = ['google', 'github', 'microsoft', 'slack', 'notion', 'local_files', 'todoist'];

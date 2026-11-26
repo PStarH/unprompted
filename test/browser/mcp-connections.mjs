@@ -29,7 +29,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#sources');
+  await page.goto(fixture.bootstrapUrl + '#sources');
   await page.locator('#languageSelect').selectOption('en');
   const mcpTab = page.locator('#viewSources .page-focus-nav [role="tab"]').filter({ hasText: 'MCP' });
   if (await mcpTab.count() && await mcpTab.getAttribute('aria-selected') !== 'true') await mcpTab.click();

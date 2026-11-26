@@ -10,7 +10,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('#languageSelect').selectOption('en');
   await page.locator('[data-memory-space-add]').click();
   await page.locator('#durableDialog [data-memory-space-form="create"] textarea[name=text]').fill('Weekly notes: results first, risks second.');
@@ -45,7 +45,7 @@ try {
   assert.equal(await page.locator('.memory-result-open').count(), 0);
   assert.match(await page.locator('.memory-empty').innerText(), /A place for what matters to remember|No matching memories/);
   checks.push('Forget previews dependencies and actually removes a saved memory');
-  await page.goto(fixture.base + '/#preferences');
+  await page.goto(fixture.bootstrapUrl + '#preferences');
   await page.locator('#viewPreferences .settings-page .page-focus-nav [role="tab"]').filter({ hasText: 'Follow-up' }).click();
   await page.locator('[data-attention-settings] [name=hourly]').fill('2');
   await page.locator('[data-attention-settings] [name=interval]').fill('15');
@@ -62,7 +62,7 @@ try {
   await page.screenshot({ path: output + '/settings-en.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#languageSelect').selectOption('zh-CN');
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('[data-memory-space-add]').click();
   assert.match(await page.locator('#durableDialogTitle').textContent(), /添加记忆/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
@@ -70,7 +70,7 @@ try {
   await page.keyboard.press('Escape');
   checks.push('Chinese and English controls work on desktop and mobile without horizontal overflow');
   taskFixture = await startFixtureServer({ serverEnv: { UNPROMPTED_STORAGE: 'sqlite' } });
-  await page.goto(taskFixture.base);
+  await page.goto(taskFixture.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]').first().waitFor();
   await page.locator('#taskContent [data-select-task]').first().click();
   await page.locator('#taskContent [data-edit-draft]').first().waitFor();

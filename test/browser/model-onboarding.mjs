@@ -33,7 +33,7 @@ const errors = [], checks = [];
 page.on('pageerror', error => errors.push(error.message));
 const record = id => checks.push({ id, passed: true });
 try {
-  await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
+  await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
   const form = page.locator('#modelOnboarding [data-model-form]');
   await form.waitFor();
   await page.screenshot({ path: `${output}/connect-model-en.png`, fullPage: true, animations: 'disabled' });

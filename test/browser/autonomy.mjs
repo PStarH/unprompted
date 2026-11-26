@@ -12,7 +12,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]').first().click();
   await page.locator('#taskContent [data-action="approve"]').waitFor();
   const id = await page.locator('#taskContent [data-inspector-task]').getAttribute('data-inspector-task');

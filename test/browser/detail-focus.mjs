@@ -41,7 +41,7 @@ try {
   const fixture = await startFixtureServer({ ruleDemo: false, directory }); fixtures.push(fixture);
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('[data-memory-search]').fill('What is the budget for Cedar?');
   await page.locator('.memory-search-result[data-memory-id="budget-current"] [data-memory-focus]').click();
   await page.waitForFunction(() => document.querySelector('.memory-inspector-context') && !document.querySelector('.memory-inspector-context [role=status]'));
@@ -77,7 +77,7 @@ try {
   await page.screenshot({ path: `${output}/reference-390.png`, fullPage: true });
 
   const demo = await startFixtureServer({ demo: true }); fixtures.push(demo);
-  await page.goto(demo.base);
+  await page.goto(demo.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]:visible').first().click();
   const task = page.locator('.ws-inspector');
   for (const width of [1440, 390]) {
@@ -95,7 +95,7 @@ try {
   await task.locator('.detail-focus-navigation [role=tab]').first().click();
   assert.match(await task.locator('textarea').inputValue(), /unsent direction/);
   await page.locator('[data-close-inspector]').click();
-  await page.goto(fixture.base + '/#sources');
+  await page.goto(fixture.bootstrapUrl + '#sources');
   await page.locator('[data-inspect-connection=github]').click();
   await page.locator('.connection-inspector:not([hidden])').waitFor();
   await checkTabs(page, page.locator('.connection-inspector:not([hidden])'), 'connection', 390);

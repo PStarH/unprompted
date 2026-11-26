@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Persistent model-first workspace. Never strips model/account configuration.
 import { spawn } from 'node:child_process';
+import { createBootstrapToken } from '../src/local-session.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chooseDemoPort } from './demo.mjs';
@@ -20,7 +21,9 @@ async function start() {
   }
   if (!/^\d+$/.test(requested) || Number(requested) < 1 || Number(requested) > 65535) throw new Error(usage);
   const port = await chooseDemoPort(Number(requested), { strict });
-  const child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root, env: { ...process.env, PORT: String(port) }, stdio: 'inherit' });
+  const bootstrapToken = createBootstrapToken();
+  const bootstrapUrl = `http://127.0.0.1:${port}/?bootstrap=${encodeURIComponent(bootstrapToken)}`;
+  const child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root, env: { ...process.env, PORT: String(port), UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken }, stdio: 'inherit' });
   let ended = false;
   const interrupt = () => child.kill('SIGINT'), terminate = () => child.kill('SIGTERM');
   process.on('SIGINT', interrupt); process.on('SIGTERM', terminate);
@@ -41,13 +44,13 @@ async function start() {
       await new Promise(resolve => setTimeout(resolve, 75));
     }
     if (ready) {
-      console.log(`\nReady → ${base}`);
+      console.log(`\nReady → ${bootstrapUrl}`);
       console.log('Connect your model in the interface. Your settings and workspace stay on this machine.');
       if (port !== Number(requested)) console.log(`Port ${requested} was busy; using ${port}.`);
       if (open) {
         const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-        const opener = spawn(command, process.platform === 'win32' ? ['/c', 'start', '', base] : [base], { stdio: 'ignore', detached: process.platform !== 'win32' });
-        opener.on('error', () => console.log(`Open ${base} in your browser.`)); opener.unref();
+        const opener = spawn(command, process.platform === 'win32' ? ['/c', 'start', '', bootstrapUrl] : [bootstrapUrl], { stdio: 'ignore', detached: process.platform !== 'win32' });
+        opener.on('error', () => console.log(`Open ${bootstrapUrl} in your browser.`)); opener.unref();
       }
     } else if (!ended) { child.kill('SIGTERM'); console.error('The workspace did not become ready. Check the server message above.'); }
     process.exitCode = await done;

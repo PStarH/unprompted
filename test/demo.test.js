@@ -40,9 +40,11 @@ test('one-command demo ignores credentials and saved state, then verifies only a
         } catch { /* wait for the listener after its log line */ }
       }
       await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    assert.ok(health, output);
-    await bootstrapFixtureSession(base);
+     }
+     assert.ok(health, output);
+     const bootstrapUrl = output.match(/Ready → (http:\/\/127\.0\.0\.1:\d+\/\?bootstrap=[A-Za-z0-9_-]+)/)?.[1];
+     assert.ok(bootstrapUrl, output);
+     await bootstrapFixtureSession(base, bootstrapUrl);
     assert.equal(health.mode, 'simulation');
     assert.equal(health.mailProvider, 'simulated');
     assert.equal(health.shadow, false);

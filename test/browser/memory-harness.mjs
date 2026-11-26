@@ -56,7 +56,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('[data-memory-search]').fill('Cedar approved budget');
   await page.locator(`.memory-search-result[data-memory-id="${memoryId}"] [data-memory-focus]`).click();
   await page.waitForFunction(() => document.querySelector('.memory-human-context')?.textContent.includes('Cedar budget source brief'));

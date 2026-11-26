@@ -6,6 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createBootstrapToken } from '../src/local-session.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -73,6 +74,7 @@ test('HTTP server bounds request bodies, keeps the event stream compatible, and 
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
+  const bootstrapToken = createBootstrapToken();
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GOOGLE_|UNPROMPTED_)/i.test(key)));
   const child = spawn(process.execPath, [path.join(root, 'server.js')], {
     cwd: root,
@@ -86,7 +88,8 @@ test('HTTP server bounds request bodies, keeps the event stream compatible, and 
       UNPROMPTED_HTTP_MAX_BODY_BYTES: '1024',
       UNPROMPTED_HTTP_BODY_TIMEOUT_MS: '2000',
       UNPROMPTED_HTTP_BODY_IDLE_TIMEOUT_MS: '500',
-      UNPROMPTED_HTTP_SSE_HEARTBEAT_MS: '1000'
+      UNPROMPTED_HTTP_SSE_HEARTBEAT_MS: '1000',
+      UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -101,8 +104,13 @@ test('HTTP server bounds request bodies, keeps the event stream compatible, and 
   });
 
   await waitForServer(child, () => logs, base);
-  const bootstrap = await fetch(base);
-  assert.equal(bootstrap.status, 200);
+  const directPage = await fetch(base);
+  assert.equal(directPage.status, 401, 'a direct local page request cannot mint a workspace session');
+  assert.deepEqual(directPage.headers.getSetCookie(), [], 'anonymous page requests do not receive session capabilities');
+  assert.equal((await fetch(`${base}/api/state`)).status, 401, 'a direct local caller cannot use the state API');
+
+  const bootstrap = await fetch(`${base}/?bootstrap=${encodeURIComponent(bootstrapToken)}`, { redirect: 'manual' });
+  assert.equal(bootstrap.status, 303, 'the trusted launcher capability redirects to a clean page URL');
   const setCookies = bootstrap.headers.getSetCookie();
   const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
   const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
@@ -110,6 +118,9 @@ test('HTTP server bounds request bodies, keeps the event stream compatible, and 
   assert.ok(setCookies.some(value => /^unprompted_csrf=/.test(value)));
   assert.ok(csrf);
   const sessionHeaders = `Cookie: ${cookie}\r\nX-Unprompted-CSRF: ${csrf}\r\n`;
+  const replay = await fetch(`${base}/?bootstrap=${encodeURIComponent(bootstrapToken)}`, { redirect: 'manual' });
+  assert.equal(replay.status, 401, 'the startup capability cannot mint a second session');
+  assert.deepEqual(replay.headers.getSetCookie(), [], 'replayed bootstrap attempts do not receive cookies');
 
   assert.equal((await fetch(`${base}/api/state`)).status, 401, 'anonymous state reads are rejected');
   assert.equal((await fetch(`${base}/api/stream`)).status, 401, 'anonymous SSE is rejected before opening a stream');

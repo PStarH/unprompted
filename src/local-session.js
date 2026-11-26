@@ -6,6 +6,7 @@ export const CSRF_COOKIE = 'unprompted_csrf';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_SESSIONS = 32;
 const token = () => randomBytes(32).toString('base64url');
+export const createBootstrapToken = token;
 
 function cookies(value) {
   if (typeof value !== 'string') return new Map();
@@ -28,10 +29,15 @@ function sameSecret(left, right) {
 }
 
 export class LocalWorkspaceSessions {
-  constructor({ now = () => Date.now(), ttlMs = SESSION_TTL_MS, maxSessions = MAX_SESSIONS } = {}) {
+  #bootstrapTokens;
+
+  constructor({ now = () => Date.now(), ttlMs = SESSION_TTL_MS, maxSessions = MAX_SESSIONS, bootstrapToken = token(), bootstrapTokens = null } = {}) {
+    const capabilities = bootstrapTokens || [bootstrapToken];
+    if (!Array.isArray(capabilities) || !capabilities.length || capabilities.some(value => typeof value !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(value))) throw new TypeError('A valid local bootstrap capability is required.');
     this.now = now;
     this.ttlMs = ttlMs;
     this.maxSessions = maxSessions;
+    this.#bootstrapTokens = new Set(capabilities);
     this.sessions = new Map();
   }
 
@@ -79,8 +85,20 @@ export class LocalWorkspaceSessions {
     return sameSecret(supplied, session?.csrf);
   }
 
-  bootstrap(req, res) {
+  #consumeBootstrap(capability) {
+    if (typeof capability !== 'string') return false;
+    for (const configured of this.#bootstrapTokens) {
+      if (!sameSecret(capability, configured)) continue;
+      this.#bootstrapTokens.delete(configured);
+      return true;
+    }
+    return false;
+  }
+
+  bootstrap(req, res, { capability = null } = {}) {
     let session = this.#fromToken(cookies(req.headers.cookie).get(SESSION_COOKIE));
+    if (capability !== null && !this.#consumeBootstrap(capability)) return null;
+    if (!session && capability === null) return null;
     const setCookie = [];
     if (!session) {
       session = this.#newSession();

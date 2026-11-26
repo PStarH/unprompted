@@ -28,7 +28,7 @@ async function grantFrom(button) {
   await popup.locator('#grant').click();
 }
 try {
-  await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
+  await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
   const model = page.locator('#modelOnboarding [data-model-form]'); await model.waitFor();
   await page.locator('#connectionCatalogHome [data-select-connection="google"]').click();
   const initial = page.locator('#workspaceOnboarding');

@@ -13,7 +13,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
   assert.equal((await page.request.get(fixture.base + '/artifacts.js')).status(), 200);
-  await page.goto(fixture.base);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]').first().waitFor();
   assert.equal(await page.locator('#viewHome [data-workspace-mode]').count(), 0);
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);

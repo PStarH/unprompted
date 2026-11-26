@@ -4,6 +4,7 @@ import { startFixtureServer } from './fixture-server.mjs';
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = process.env.UNPROMPTED_BROWSER_BASE_URL ? null : await startFixtureServer();
 const base = process.env.UNPROMPTED_BROWSER_BASE_URL || fixture.base;
+const pageBase = process.env.UNPROMPTED_BROWSER_BOOTSTRAP_URL || fixture?.bootstrapUrl || base;
 const output = process.env.UNPROMPTED_BROWSER_OUTPUT || 'outputs/human-ux-validation';
 fs.mkdirSync(output, { recursive: true });
 const browser=await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true })
@@ -47,7 +48,7 @@ try {
    }
    assert.equal(seeded, true, 'The isolated interaction fixture must contain its initial task.');
  }
- await page.goto(base,{waitUntil:'networkidle'});
+ await page.goto(pageBase,{waitUntil:'networkidle'});
  await page.waitForFunction(()=>window.__streams.length && document.querySelector('#taskContent [data-task-card]'));
  state=await(await page.request.get(base+'/api/state')).json();
  assert.equal(state.mode, 'simulation', 'Run this fixture check only against an isolated simulation server.');

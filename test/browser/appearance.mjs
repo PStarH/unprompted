@@ -12,7 +12,7 @@ const check = id => checks.push({ id, passed: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#taskContent [data-select-task]').first().waitFor();
   await page.locator('#taskContent [data-select-task]').first().click();
   await page.locator('[data-view="preferences"]').click();
