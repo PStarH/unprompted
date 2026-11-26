@@ -1368,6 +1368,7 @@ async function handleHttpRequest(req, res) {
         const [, id, operation] = nativeRoute;
         if (demoMode) return json(res, 409, { error: 'Open your persistent workspace to connect local sources.', code: 'DISPOSABLE_DEMO' });
         if (operation === 'select-path' && id !== 'local_files') return json(res, 400, { error: 'Use the native folder picker to select local files.', code: 'NATIVE_PICKER_REQUIRED' });
+        if (operation === 'select-path' && nativeBridge.platform === 'darwin') return json(res, 400, { error: 'The native folder picker does not accept caller-supplied paths.', code: 'NATIVE_PICKER_REQUIRED' });
         if (operation === 'select' && id === 'local_files' && typeof body?.path === 'string') return json(res, 400, { error: 'The native folder picker does not accept caller-supplied paths.', code: 'NATIVE_PICKER_REQUIRED' });
         if (nativeSelectionBusy || modelSetupBusy) return json(res, 409, { error: 'A source selection or model update is already open.', code: 'SOURCE_BUSY' });
         if (id !== 'local_files' && nativeBridge.platform !== 'darwin') return json(res, 400, { error: 'Calendar, Mail, Contacts, Notes, and Reminders require macOS.', code: 'UNSUPPORTED' });

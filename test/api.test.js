@@ -22,6 +22,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const node = process.execPath;
 const cleanups = [];
 const workspaceSessions = new Map();
+const platformNodeArgs = platform => ['--import', `data:text/javascript,${encodeURIComponent(`Object.defineProperty(process, 'platform', { value: '${platform}' });`)}`];
 test.after(() => { for (const cleanup of cleanups) cleanup(); });
 
 async function bootstrapSession(base) {
@@ -51,7 +52,7 @@ const authorizedFetch = (base, pathname, options = {}) => {
   return fetch(`${base}${pathname}`, { ...options, headers: authorizedHeaders(base, options.headers, { mutate }) });
 };
 
-async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {}) {
+async function startServer(extraEnv = {}, { setupSeed = null, reuse = null, nodeArgs = [] } = {}) {
   const dir = reuse?.dir || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-api-'));
   const configDir = reuse?.configDir || path.join(dir, 'config');
   const stateFile = reuse?.stateFile || path.join(dir, 'state.json');
@@ -72,7 +73,7 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {
   const port = reservation.address().port;
   await new Promise(resolve => reservation.close(resolve));
   const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GOOGLE_|UNPROMPTED_)/i.test(key)));
-  const child = spawn(node, [path.join(root, 'server.js')], {
+  const child = spawn(node, [...nodeArgs, path.join(root, 'server.js')], {
     cwd: root,
     env: {
       ...inheritedEnv,
@@ -372,6 +373,34 @@ test('API reads, SSE, and writes require a local session and POST CSRF token', a
   const state = await get(base, '/api/state');
   assert.equal(state.status, 200);
   assert.equal(state.body.revision, before.body.revision, 'rejected requests leave workspace state unchanged');
+});
+
+test('macOS rejects direct local-file paths while non-macOS keeps the fallback route', async () => {
+  const mac = await startServer({}, { nodeArgs: platformNodeArgs('darwin') });
+  const pathToSelect = path.join(mac.dir, 'selected-folder');
+  fs.mkdirSync(pathToSelect);
+  const anonymous = await fetch(`${mac.base}/api/setup/local-sources/local_files/select-path`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: pathToSelect })
+  });
+  assert.equal(anonymous.status, 401);
+  const session = workspaceSessions.get(mac.base);
+  const missingCsrf = await fetch(`${mac.base}/api/setup/local-sources/local_files/select-path`, {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie: session.cookie }, body: JSON.stringify({ path: pathToSelect })
+  });
+  assert.equal(missingCsrf.status, 403);
+  const rejected = await post(mac.base, '/api/setup/local-sources/local_files/select-path', { path: pathToSelect });
+  assert.equal(rejected.status, 400);
+  assert.deepEqual(rejected.body, { error: 'The native folder picker does not accept caller-supplied paths.', code: 'NATIVE_PICKER_REQUIRED' });
+  assert.equal((await get(mac.base, '/api/setup')).body.localSources.local_files.connected, false);
+
+  const fallback = await startServer({}, { nodeArgs: platformNodeArgs('linux') });
+  const fallbackPath = path.join(fallback.dir, 'selected-folder');
+  fs.mkdirSync(fallbackPath);
+  const selected = await post(fallback.base, '/api/setup/local-sources/local_files/select-path', { path: fallbackPath });
+  assert.equal(selected.status, 200, JSON.stringify(selected.body));
+  const setup = await get(fallback.base, '/api/setup');
+  assert.equal(setup.body.localSources.local_files.connected, true);
+  assert.equal(setup.body.localSources.local_files.scopes.length, 1);
 });
 
 test('live mode refuses simulated events so a real workspace cannot be polluted', async () => {
