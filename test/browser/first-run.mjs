@@ -35,9 +35,22 @@ try {
       assert.equal(await page.locator('#languageSelect').inputValue(), locale === 'zh-CN' ? 'zh-CN' : 'en');
       await page.screenshot({ path: `${output}/start-${label}.png`, fullPage: true, animations: 'disabled' });
       await page.waitForFunction(() => document.querySelector('#demoJourney')?.dataset.phase === 'checking');
+      const checkingReadout = page.locator('#demoJourney [data-demo-readout]');
+      await checkingReadout.waitFor();
+      assert.equal(await checkingReadout.getAttribute('data-demo-readout-state'), 'checking');
+      assert.equal(await page.locator('#demoJourney [data-demo-next-confirmation]').count(), 0);
+      assert.equal(await page.locator('#demoJourney form, #demoJourney input, #demoJourney select').count(), 0);
+      assert.match(await page.locator('#demoJourney [data-demo-privacy]').innerText(), locale === 'zh-CN' ? /本地模拟数据/ : /Local simulation data/);
+      await page.screenshot({ path: `${output}/checking-readout-${label}.png`, fullPage: true, animations: 'disabled' });
       assert.equal(posts.length, 0, 'The environment must advance without a task prompt or analysis button.');
       assert.equal((await (await page.request.get(fixture.base + '/api/state')).json()).outbox.length, 0);
       await page.waitForFunction(() => document.querySelector('#demoJourney')?.dataset.phase === 'ready', null, { timeout: 25_000 });
+      assert.equal(await page.locator('#demoJourney [data-demo-readout]').getAttribute('data-demo-readout-state'), 'ready');
+      assert.equal(await page.locator('#demoJourney [data-demo-metric="freshness"]').getAttribute('data-status'), 'verified');
+      assert.match(await page.locator('#demoJourney [data-demo-metric="evidence"]').innerText(), locale === 'zh-CN' ? /\d+\/\d+/ : /\d+ of \d+ requirements found/);
+      assert.match(await page.locator('#demoJourney [data-demo-metric="confidence"]').innerText(), /\d+%/);
+      assert.equal(await page.locator('#demoJourney [data-demo-next-confirmation]').count(), 1);
+      assert.equal(await page.locator('#demoJourney [data-demo-next-confirmation] button').count(), 1);
       await page.screenshot({ path: `${output}/ready-${label}.png`, fullPage: true, animations: 'disabled' });
       await page.locator('#taskContent [data-state="needs_user"] [data-select-task]').first().click();
       assert.equal(await page.locator('#viewHome').isVisible(), true);
@@ -79,7 +92,10 @@ try {
       assert.equal((await (await page.request.get(fixture.base + '/api/state')).json()).outbox.length, 0);
       assert.deepEqual(errors, []); assert.deepEqual(remote, []);
       checks.push({ kind, locale, passed: true, initialConnectionRecovery: true, realSse: true, externalRequests: 0, verifiedSimulatedDeliveries: 1, responsiveWidths: [390, 768, 1280, 1440], replayAndDecline: true });
-    } finally { await context.close(); await fixture.close(); }
+    } finally {
+      fs.writeFileSync(`${output}/server-${label}.log`, fixture.log());
+      await context.close(); await fixture.close();
+    }
   }
 } catch (error) { checks.push({ passed: false, error: error.message, stack: error.stack }); process.exitCode = 1; }
 finally {

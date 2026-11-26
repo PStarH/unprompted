@@ -1428,6 +1428,40 @@ function updateElement(root, html) {
   root._renderedHTML = html;
 }
 
+function renderDemoReadout(task, phase) {
+  const criteria = task?.evidence?.criteria || [];
+  const found = criteria.filter(item => item.status === 'satisfied').length;
+  const preparation = task?.preparation;
+  const freshness = preparation?.freshness || task?.evidence?.freshness?.status || task?.assessment?.freshness?.status || null;
+  const confidence = Number(preparation?.confidence);
+  const evidenceText = criteria.length
+    ? `${copy('{found}/{total} 项要求已找到依据', { found, total: criteria.length })}${preparation?.evidence?.length ? ` · ${copy('{count} 条来源依据', { count: preparation.evidence.length })}` : ''}`
+    : copy('等待来源');
+  const freshnessText = freshness ? copy(freshnessNames[freshness] || freshness) : copy('等待来源');
+  const confidenceText = Number.isFinite(confidence) ? `${Math.round(confidence * 100)}%` : copy('待准备');
+  const status = phase === 'ready'
+    ? copy('已准备好，等待你的确认')
+    : phase === 'verified'
+      ? copy('已核验，本地回执保留')
+      : phase === 'paused'
+        ? copy('已暂停，恢复前不核对')
+        : phase === 'blocked'
+          ? copy('等待结果确认')
+          : task
+            ? copy('安静核对来源')
+            : copy('在后台观察，不需要你输入');
+  const state = phase === 'ready' || phase === 'verified' ? phase : task ? 'checking' : 'watching';
+  return ui`<section class="demo-readout" data-demo-readout-state="${state}" aria-label="${copy('后台准备与依据')}">
+    <div class="demo-readout-status"><span class="demo-readout-mark" aria-hidden="true"></span><div><span class="demo-readout-kicker">${copy('后台准备')}</span><strong data-demo-preparation-status>${status}</strong></div></div>
+    <dl class="demo-readout-metrics">
+      <div data-demo-metric="evidence"><dt>${copy('证据')}</dt><dd>${evidenceText}</dd></div>
+      <div data-demo-metric="freshness" data-status="${escapeHtml(freshness || 'pending')}"><dt>${copy('新鲜度')}</dt><dd>${freshnessText}</dd></div>
+      <div data-demo-metric="confidence"><dt>${copy('置信度')}</dt><dd>${confidenceText}</dd></div>
+    </dl>
+    <p class="demo-privacy" data-demo-privacy>${copy('本地模拟数据 · 不联系真实账号，也不会发送真实内容。')}</p>
+  </section>`;
+}
+
 function renderDemoJourney() {
   const root = byId('demoJourney');
   if (!root) return;
@@ -1435,19 +1469,23 @@ function renderDemoJourney() {
   if (root.hidden || !current) return;
   const task = current.tasks?.[0];
   const verified = task?.status === 'completed' && task.action?.status === 'verified_simulated' && task.action?.receiptId;
-  const ready = task?.status === 'ready_for_approval';
+  // A paused task is not "ready": nothing will be checked or sent until it is resumed.
+  const paused = Boolean(task?.control?.paused) && !verified;
+  const ready = task?.status === 'ready_for_approval' && !paused;
   const stopped = task && isClosedTask(task) && task.status !== 'completed';
   const blocked = task?.status === 'blocked';
-  const phase = verified ? 'verified' : ready ? 'ready' : stopped ? 'stopped' : blocked ? 'blocked' : task ? 'checking' : 'watching';
+  const phase = verified ? 'verified' : paused ? 'paused' : ready ? 'ready' : stopped ? 'stopped' : blocked ? 'blocked' : task ? 'checking' : 'watching';
   root.dataset.phase = phase;
-  const title = verified ? '回复已发送，模拟回执已核验。' : ready ? '证据齐了。看过回复，再决定是否发送。' : stopped ? '已按你的选择停止，不会替你发送。' : blocked ? '结果还没确认，我会保留不确定性。' : task ? '发现了该跟进的事，正在等齐证据。' : '不用给我任务。看看接下来会发生什么。';
-  const detail = verified ? '这是模拟回执，不是真实发送。你可以查看结果、换个场景，或开始自己的工作区。' : ready ? '文档由演示环境更新。我核对了要求和最新结果，并准备好回复。' : stopped ? '你随时可以选择不做。重播演示可以重新体验完整过程。' : blocked ? '先核对执行结果，再决定下一步。不会盲目重试。' : task ? '没有让你补写提示词，也不会因为文档有变化就直接宣布完成。' : '约 15 秒：一封请求到来，文档逐渐更新，我会自己关联和核对。';
-  const step = verified ? 3 : ready || blocked ? 2 : task ? 1 : 0;
+  const title = verified ? '回复已发送，模拟回执已核验。' : paused ? nativeCopy('你暂停了这件事。恢复前不会核对或发送。', 'You paused this task. Nothing is checked or sent until you resume.') : ready ? '证据齐了。看过回复，再决定是否发送。' : stopped ? '已按你的选择停止，不会替你发送。' : blocked ? '结果还没确认，我会保留不确定性。' : task ? '发现了该跟进的事，正在等齐证据。' : '不用给我任务。看看接下来会发生什么。';
+  const detail = verified ? '这是模拟回执，不是真实发送。你可以查看结果、换个场景，或开始自己的工作区。' : paused ? nativeCopy('恢复后我会先重新核对证据，再准备回复。', 'When you resume, I recheck the evidence before preparing the reply.') : ready ? '文档由演示环境更新。我核对了要求和最新结果，并准备好回复。' : stopped ? '你随时可以选择不做。重播演示可以重新体验完整过程。' : blocked ? '先核对执行结果，再决定下一步。不会盲目重试。' : task ? '没有让你补写提示词，也不会因为文档有变化就直接宣布完成。' : '约 15 秒：一封请求到来，文档逐渐更新，我会自己关联和核对。';
+  const step = verified ? 3 : ready || blocked || paused ? 2 : task ? 1 : 0;
   const labels = ['主动发现', '核对证据', '核验结果'];
   const action = verified
     ? ui`<button class="secondary-button" data-open-task="${escapeHtml(task.id)}">${copy('查看核验结果')} ↗</button>`
-    : ready ? ui`<button class="primary-button" data-go="attention">${copy('查看准备好的回复')} →</button>` : '';
-  updateContent('demoJourney', ui`<div class="demo-journey-copy"><span class="demo-caption">${copy(runtime.demo?.disposable ? '本地演示 · 无需连接账号' : '示例工作区 · 使用已连接的模型')}</span><h2>${copy(title)}</h2><p>${copy(detail)}</p></div><div class="demo-journey-bottom"><ol class="demo-steps">${labels.map((label, index) => `<li class="${index < step ? 'complete' : index === step ? 'current' : ''}"${index === step ? ' aria-current="step"' : ''}><span aria-hidden="true">${index < step ? '✓' : index + 1}</span>${copy(label)}</li>`).join('')}</ol>${action}</div>${verified || stopped ? ui`<div class="demo-next-links"><button class="text-button" data-go="sources">${copy('开始自己的工作区')}</button><a class="text-button" href="https://github.com/PStarH/unprompted/blob/main/docs/EXTENDING.md" target="_blank" rel="noopener">${copy('开发者：运行第一个场景')} ↗</a><button class="text-button" data-demo-replay>${copy('再体验一次')}</button></div>` : ''}`);
+    : paused ? `<button class="secondary-button" data-open-task="${escapeHtml(task.id)}">${nativeCopy('打开已暂停的事项', 'Open paused task')} →</button>`
+      : ready ? ui`<button class="primary-button" data-go="attention">${copy('查看准备好的回复')} →</button>` : '';
+  const nextConfirmation = action ? ui`<div class="demo-next-confirmation" data-demo-next-confirmation><span>${copy('下一步')}</span>${action}</div>` : '';
+  updateContent('demoJourney', ui`<div class="demo-journey-copy"><span class="demo-caption">${copy(runtime.demo?.disposable ? '本地演示 · 无需连接账号' : '示例工作区 · 使用已连接的模型')}</span><h2>${copy(title)}</h2><p>${copy(detail)}</p></div><div class="demo-journey-bottom"><ol class="demo-steps">${labels.map((label, index) => `<li class="${index < step ? 'complete' : index === step ? 'current' : ''}"${index === step ? ' aria-current="step"' : ''}><span aria-hidden="true">${index < step ? '✓' : index + 1}</span>${copy(label)}</li>`).join('')}</ol>${nextConfirmation}</div>${renderDemoReadout(task, phase)}${verified || stopped ? ui`<div class="demo-next-links"><button class="text-button" data-go="sources">${copy('开始自己的工作区')}</button><a class="text-button" href="https://github.com/PStarH/unprompted/blob/main/docs/EXTENDING.md" target="_blank" rel="noopener">${copy('开发者：运行第一个场景')} ↗</a><button class="text-button" data-demo-replay>${copy('再体验一次')}</button></div>` : ''}`);
 }
 
 function privacyFacts() {

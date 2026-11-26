@@ -55,6 +55,10 @@ const renderTaskManagement = new Function('escapeHtml', 'current', 'copy', 'ui',
 const runtimeState = { shadow: true, mode: 'simulation' };
 const renderApproval = new Function('escapeHtml', 'current', 'runtime', 'renderVerification', 'time', 'terminalAttentionClose',
   `${extractFunction('renderApproval')}\nreturn renderApproval;`)(escapeHtml, { documents: [] }, runtimeState, () => '', () => '12:00:00', terminalAttentionClose);
+const renderDemoReadout = new Function('escapeHtml', 'copy', 'ui', 'freshnessNames',
+  `${extractRawFunction('renderDemoReadout')}\nreturn renderDemoReadout;`)(escapeHtml, localizedCopy, localizedUi, {
+    verified: 'Freshness verified', stale: 'Stale evidence', unverified: 'Freshness unverified', contradictory: 'Contradictory evidence'
+  });
 
 test('a parked decision renders with its recorded reason, and proposed ones do not', () => {
   const html = renderParked([
@@ -209,6 +213,22 @@ test('a ready reply in the default run says why it is held and how to watch the 
   assert.match(optedOut, /data-action="approve"/, 'with the documented opt-out the approval control appears');
   assert.match(optedOut, /simulated outbox only/, 'and delivery is still described as local');
   runtimeState.shadow = true;
+});
+
+test('the first-run readout makes recorded preparation and local privacy visible before task details', () => {
+  setLocale('en');
+  const html = renderDemoReadout({
+    status: 'ready_for_approval',
+    evidence: { criteria: [{ status: 'satisfied' }, { status: 'satisfied' }, { status: 'satisfied' }, { status: 'satisfied' }], freshness: { status: 'verified' } },
+    preparation: { freshness: 'verified', confidence: 0.82, evidence: [{ id: 'source:1' }, { id: 'source:2' }] }
+  }, 'ready');
+  assert.match(html, /data-demo-readout-state="ready"/);
+  assert.match(html, /4 of 4 requirements found in source · 2 source references/);
+  assert.match(html, /Freshness verified/);
+  assert.match(html, /82%/);
+  assert.match(html, /no real account is contacted and nothing real is sent/);
+  assert.doesNotMatch(html, /source:1|source:2/, 'the overview exposes evidence counts, not source identifiers');
+  assert.match(renderDemoReadout({ evidence: { criteria: [] } }, 'watching'), /Pending preparation/);
 });
 
 test('stale preparation metadata keeps approval out of the task action surface', () => {
