@@ -181,8 +181,8 @@ export function createWorkspace({ context, update, post, applyState, notify, ren
   function preparationLedger(task) {
     const preparation = task.preparation;
     if (!preparation) return '';
-    const confidence = Math.round(Number(preparation.confidence || 0) * 100);
-    return `<div class="ws-preparation-ledger" data-preparation-status="${esc(preparation.status)}" aria-label="${t('准备依据', 'Preparation evidence')}"><strong>${t('准备依据', 'Preparation evidence')}</strong><span>${esc(preparation.status.replaceAll('_', ' '))}</span><span>${esc(preparation.freshness)} ${t('新鲜度', 'freshness')}</span><span>${confidence}% ${t('置信度', 'confidence')}</span><span>${(preparation.evidence || []).length} ${t('条依据引用', 'evidence references')}</span></div>`;
+    const coverage = Math.round(Number(preparation.confidence || 0) * 100);
+    return `<div class="ws-preparation-ledger" data-preparation-status="${esc(preparation.status)}" aria-label="${t('证据覆盖', 'Evidence coverage')}"><strong>${t('证据覆盖', 'Evidence coverage')}</strong><span>${esc(preparation.status.replaceAll('_', ' '))}</span><span>${esc(preparation.freshness)} ${t('新鲜度', 'freshness')}</span><span>${coverage}% ${t('证据覆盖', 'evidence coverage')}</span><span>${(preparation.evidence || []).length} ${t('条依据引用', 'evidence references')}</span></div>`;
   }
 
   function controls(task, { close = false, page = false } = {}) {

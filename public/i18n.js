@@ -502,7 +502,7 @@ const messages = {
   "后台准备": "Background preparation",
   "证据": "Evidence",
   "新鲜度": "Freshness",
-  "置信度": "Confidence",
+  "证据覆盖": "Evidence coverage",
   "{found}/{total} 项要求已找到依据": "{found} of {total} requirements found in source",
   "{count} 条来源依据": "{count} source references",
   "等待来源": "Waiting for a source",
