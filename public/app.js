@@ -1438,7 +1438,7 @@ function renderDemoReadout(task, phase) {
     ? `${copy('{found}/{total} 项要求已找到依据', { found, total: criteria.length })}${preparation?.evidence?.length ? ` · ${copy('{count} 条来源依据', { count: preparation.evidence.length })}` : ''}`
     : copy('等待来源');
   const freshnessText = freshness ? copy(freshnessNames[freshness] || freshness) : copy('等待来源');
-  const confidenceText = Number.isFinite(confidence) ? `${Math.round(confidence * 100)}%` : copy('待准备');
+   const confidenceText = Number.isFinite(confidence) ? copy('{percent}% evidence coverage', { percent: Math.round(confidence * 100) }) : copy('待准备');
   const status = phase === 'ready'
     ? copy('已准备好，等待你的确认')
     : phase === 'verified'
@@ -1456,7 +1456,7 @@ function renderDemoReadout(task, phase) {
     <dl class="demo-readout-metrics">
       <div data-demo-metric="evidence"><dt>${copy('证据')}</dt><dd>${evidenceText}</dd></div>
       <div data-demo-metric="freshness" data-status="${escapeHtml(freshness || 'pending')}"><dt>${copy('新鲜度')}</dt><dd>${freshnessText}</dd></div>
-      <div data-demo-metric="confidence"><dt>${copy('置信度')}</dt><dd>${confidenceText}</dd></div>
+      <div data-demo-metric="confidence"><dt>${copy('证据覆盖')}</dt><dd>${confidenceText}</dd></div>
     </dl>
     <p class="demo-privacy" data-demo-privacy>${copy('本地模拟数据 · 不联系真实账号，也不会发送真实内容。')}</p>
   </section>`;
