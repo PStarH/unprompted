@@ -173,6 +173,7 @@ export function classifyTask(task, context = {}) {
     return pack(true, 'needs_user');
   }
   if (flight) return pack(false, 'result_unverified');
+  if (task.preparation?.status === 'stale' && task.status === 'ready_for_approval') return pack(false, 'waiting_external');
   if (ready) return pack(true, 'needs_user');
   if (reasoningStillRunning(task)) return pack(false, 'working');
   if (reasoningWillRetry(task)) return pack(false, 'working');

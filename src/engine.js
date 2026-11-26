@@ -46,6 +46,7 @@ import { rememberReasonerUsage } from './reasoner-scope.js';
 import { ingestAssignedIssue, ingestGitHubWork, ingestObservedTask, isSourceFollowTask } from './external-work.js';
 import { publicSourceCursors } from './connectors/connector.js';
 import { effectiveTaskRequest, matchingTaskMemories, pauseTask, directTask, undoTaskDirection, updateTaskMemory } from './task-guidance.js';
+import { publicPreparation, recordPreparation } from './preexecution-ledger.js';
 
 /**
  * The work engine.
@@ -100,6 +101,113 @@ const requestSnapshot = request => ({
   explicitDocumentUrl: request?.explicitDocumentUrl || null
 });
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
+
+const preparationFreshness = value => {
+  if (value === 'stale' || value === 'contradictory') return 'stale';
+  if (value === 'verified' || value === 'not_required') return 'verified';
+  return 'unverified';
+};
+
+function preparationSource(state, id) {
+  if (!id) return null;
+  const event = (state.events || []).find(item => item.id === id);
+  if (event) return { observedAt: event.at || event.payload?.receivedAt || null };
+  const document = state.documents?.[id];
+  if (document) return { observedAt: document.modifiedAt || null };
+  const message = (state.inbox || []).find(item => item.id === id);
+  return message ? { observedAt: message.receivedAt || message.updatedAt || null } : null;
+}
+
+function preparationProjection(task, state, now) {
+  const declared = task.preparation || task.preexecution || null;
+  const hasPreparation = Boolean(declared || task.preparedWork || task.draft || task.status === 'ready_for_approval' || task.activationHold);
+  if (!hasPreparation) return null;
+
+  const declaredFreshness = declared?.freshness || task.preparedWork?.freshness || task.preparedWork?.freshnessStatus
+    || task.evidence?.freshness?.status || task.assessment?.freshness?.status || 'unverified';
+  const defaultFreshness = preparationFreshness(declaredFreshness);
+
+  const references = [];
+  const sourceIds = [];
+  const add = (reference, fallbackKind = 'source', fallbackFreshness = null) => {
+    if (!reference) return;
+    const id = typeof reference === 'string' ? reference : reference.id || reference.eventId || reference.documentId;
+    if (typeof id !== 'string' || !id.trim()) return;
+    const cleanId = id.trim();
+    if (!sourceIds.includes(cleanId) && sourceIds.length >= 32) return;
+    if (!sourceIds.includes(cleanId)) sourceIds.push(cleanId);
+    const kind = typeof reference === 'object' && reference.kind
+      ? reference.kind
+      : fallbackKind;
+    if (references.some(item => item.id === cleanId && item.kind === kind)) return;
+    const observedAt = typeof reference === 'object'
+      ? reference.observedAt || reference.timestamp || null
+      : null;
+    if (references.length >= 32) return;
+    references.push({ id: cleanId, kind, freshness: preparationFreshness(reference.freshness || fallbackFreshness || defaultFreshness), observedAt });
+  };
+
+  const declaredEvidence = Array.isArray(declared?.evidence) ? declared.evidence : [];
+  for (const reference of declaredEvidence) add(reference);
+  for (const reference of task.preparedWork?.evidenceRefs || []) {
+    const eventId = reference?.eventId || reference?.id;
+    const event = preparationSource(state, eventId);
+    add({ id: eventId, kind: reference?.kind || 'event', observedAt: reference?.observedAt || event?.observedAt || null, freshness: reference?.freshness });
+  }
+  for (const id of task.preparedWork?.sourceEventIds || []) {
+    const event = preparationSource(state, id);
+    add({ id, kind: 'event', observedAt: event?.observedAt || null });
+  }
+  for (const document of task.evidence?.documents || []) {
+    add({ id: document.documentId, kind: 'document', observedAt: document.modifiedAt || null });
+  }
+  for (const criterion of task.evidence?.criteria || []) {
+    for (const evidence of criterion.evidence || []) add(evidence.source || evidence);
+  }
+  for (const evidence of task.evidence?.freshness?.evidence || []) add(evidence.source || evidence, 'source');
+  add(task.documentId, 'document');
+  add(task.sourceEmailId, 'email');
+
+  let freshness = defaultFreshness;
+  if (references.some(item => item.freshness === 'stale')) freshness = 'stale';
+  const required = (task.evidence?.criteria || []).filter(item => item.required !== false);
+  const satisfied = required.filter(item => item.status === 'satisfied').length;
+  const declaredConfidence = Number(declared?.confidence ?? task.preparedWork?.confidence ?? task.draft?.confidence);
+  const confidence = Number.isFinite(declaredConfidence)
+    ? declaredConfidence
+    : required.length ? satisfied / required.length : sourceIds.length ? 1 : 0;
+  const suppressionReason = declared?.suppressionReason || (task.activationHold
+    ? task.reason || task.activationHold.policyIds?.join(', ') || 'suppressed_by_policy'
+    : declared?.status === 'suppressed' ? 'suppressed' : null);
+  let status = declared?.status || (suppressionReason ? 'suppressed' : task.status === 'ready_for_approval' ? 'awaiting_confirmation' : 'awaiting_confirmation');
+  if (freshness === 'stale') status = 'stale';
+  if (status === 'ready' && (freshness !== 'verified' || !sourceIds.length)) { status = 'stale'; freshness = 'stale'; }
+  if (status === 'stale') freshness = 'stale';
+  if (status === 'suppressed') freshness = freshness === 'stale' ? 'stale' : freshness;
+  const recordedAt = declared?.recordedAt || task.preparedWork?.recordedAt || task.draft?.preparedAt
+    || task.assessment?.checkedAt || task.updatedAt || task.createdAt || now;
+
+  const entry = recordPreparation({
+    taskId: task.id,
+    sourceIds,
+    evidence: references,
+    freshness,
+    confidence: Math.max(0, Math.min(1, confidence)),
+    status,
+    suppressionReason
+  }, { now: () => recordedAt });
+  return publicPreparation(entry);
+}
+
+function publicTaskProjection(task, state, now) {
+  const preparation = preparationProjection(task, state, now);
+  const staleReady = preparation?.status === 'stale' && task.status === 'ready_for_approval';
+  const projected = staleReady
+    ? { ...task, status: 'waiting_for_information', reason: task.reason || 'The prepared work is stale and needs a fresh evidence check.' }
+    : { ...task };
+  if (preparation) projected.preparation = preparation;
+  return projected;
+}
 
 /**
  * How long a request may sit with no observable progress before the
@@ -271,8 +379,12 @@ export class WorkEngine {
   publicState() {
     const state = this.store.state;
     const now = stamp();
-    const taskValues = Object.values(state.tasks).filter(task => !task.privacyInvalidated);
+    const taskValues = Object.values(state.tasks)
+      .filter(task => !task.privacyInvalidated)
+      .map(task => publicTaskProjection(task, state, now));
     const managementByTaskId = projectWorkspaceTaskManagement(taskValues, state, now);
+    const preparations = taskValues.map(task => task.preparation).filter(Boolean)
+      .sort((left, right) => left.taskId.localeCompare(right.taskId));
     return {
       revision: state.revision,
       autonomy: this.autonomy.describe(),
@@ -288,6 +400,7 @@ export class WorkEngine {
         preparedWorkReviewToken: preparedWorkReviewToken(task),
         management: managementByTaskId.get(task.id)
       })),
+      preparations,
       taskWaits: Object.values(state.taskWaits || {}),
       taskFeedbackRules: Object.values(state.taskFeedbackRules || {}),
       taskMemories: Object.values(state.taskMemories || {}),

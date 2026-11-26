@@ -119,6 +119,8 @@ export function createWorkspace({ context, update, post, applyState, notify, ren
 
   function summary(task) {
     if (task.preparedWork?.acceptedAt) return t('你已接受这次准备的内容', 'You accepted this preparation');
+    if (task.preparation?.status === 'stale') return t('准备内容需要重新核对来源', 'The preparation needs a fresh source check');
+    if (task.preparation?.status === 'suppressed') return t('这次准备受规则限制，暂不继续', 'This preparation is held by a rule');
     if (task.preparedWork) return task.preparedWork.kind === 'draft' ? t('草稿已备好 · 请按目标审阅', 'Draft ready · review against your goal') : t('来源简报已备好 · 请按目标审阅', 'Source brief ready · review against your goal');
     const status = taskState(task, admissionContext());
     if (status === 'paused_by_user') return t('由你暂停，恢复后继续核对', 'Paused by you. Resume to continue checks.');
@@ -174,6 +176,13 @@ export function createWorkspace({ context, update, post, applyState, notify, ren
     if (!criteria.length) return '';
     const found = criteria.filter(item => item.status === 'satisfied').length;
     return `<span class="ws-node-evidence">${t(`来源中找到 ${found}/${criteria.length} 项要求`, `${found} of ${criteria.length} requirements found in source`)}</span>`;
+  }
+
+  function preparationLedger(task) {
+    const preparation = task.preparation;
+    if (!preparation) return '';
+    const confidence = Math.round(Number(preparation.confidence || 0) * 100);
+    return `<div class="ws-preparation-ledger" data-preparation-status="${esc(preparation.status)}" aria-label="${t('准备依据', 'Preparation evidence')}"><strong>${t('准备依据', 'Preparation evidence')}</strong><span>${esc(preparation.status.replaceAll('_', ' '))}</span><span>${esc(preparation.freshness)} ${t('新鲜度', 'freshness')}</span><span>${confidence}% ${t('置信度', 'confidence')}</span><span>${(preparation.evidence || []).length} ${t('条依据引用', 'evidence references')}</span></div>`;
   }
 
   function controls(task, { close = false, page = false } = {}) {
@@ -240,7 +249,11 @@ export function createWorkspace({ context, update, post, applyState, notify, ren
   function preparedWork(task) {
     if (!task.preparedWork) return '';
     const accepted = Boolean(task.preparedWork.acceptedAt);
-    return `<section class="ws-context-memories"><h3>${accepted ? t('已接受的内容', 'Accepted preparation') : task.preparedWork.kind === 'draft' ? t('草稿 · 待审阅', 'Draft · review required') : t('来源简报 · 待审阅', 'Source brief · review required')}</h3><p>${t('请按目标核对内容与来源。', 'Review the content and sources against your goal.')}</p><pre style="white-space:pre-wrap;font:inherit">${esc(task.preparedWork.body)}</pre>${!accepted && !task.activationHold ? `<button class="primary-button" data-accept-prepared="${esc(task.id)}" ${pending.has(task.id) ? 'disabled' : ''}>${t('接受内容并结束这次跟进', 'Accept and finish this follow-up')}</button>` : ''}${errors.has(task.id) ? `<p class="ws-inline-error" role="alert">${esc(errors.get(task.id))}</p>` : ''}</section>`;
+    const held = ['stale', 'suppressed'].includes(task.preparation?.status) || task.activationHold;
+    const heldNotice = task.preparation?.status === 'stale'
+      ? `<p class="ws-inline-error" role="status">${t('来源依据已过期，接受前需要重新核对。', 'The source evidence is stale and must be rechecked before acceptance.')}</p>`
+      : task.preparation?.status === 'suppressed' ? `<p class="ws-inline-error" role="status">${t('这次准备已按规则暂缓。', 'This preparation is held by a rule.')}</p>` : '';
+    return `<section class="ws-context-memories"><h3>${accepted ? t('已接受的内容', 'Accepted preparation') : task.preparedWork.kind === 'draft' ? t('草稿 · 待审阅', 'Draft · review required') : t('来源简报 · 待审阅', 'Source brief · review required')}</h3><p>${t('请按目标核对内容与来源。', 'Review the content and sources against your goal.')}</p>${preparationLedger(task)}${heldNotice}<pre style="white-space:pre-wrap;font:inherit">${esc(task.preparedWork.body)}</pre>${!accepted && !held ? `<button class="primary-button" data-accept-prepared="${esc(task.id)}" ${pending.has(task.id) ? 'disabled' : ''}>${t('接受内容并结束这次跟进', 'Accept and finish this follow-up')}</button>` : ''}${errors.has(task.id) ? `<p class="ws-inline-error" role="alert">${esc(errors.get(task.id))}</p>` : ''}</section>`;
   }
 
   // Requirements and their evidence, visible in place: what was asked, what was

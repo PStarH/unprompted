@@ -282,11 +282,13 @@ function renderApproval(task) {
   const draft = task.draft;
   const live = Boolean(draft?.live);
   const withheld = draft?.withheldClaims || [];
-  if (task.status === 'ready_for_approval' && draft) {
+  if (task.status === 'ready_for_approval' && draft && task.preparation?.status !== 'stale') {
     const criteria = task.evidence?.criteria || [];
     const satisfied = criteria.filter(item => item.status === 'satisfied');
     const linked = (current?.documents || []).find(item => item.id === (draft.documentId || task.documentId));
     const linkReasons = (task.assessment?.correlationReasons || task.evidence?.documents?.[0]?.correlationReasons || []).filter(Boolean);
+    const preparation = task.preparation;
+    const preparationLedger = preparation ? ui`<div class="preparation-ledger" data-preparation-status="${escapeHtml(preparation.status)}" aria-label="Preparation evidence"><strong>Preparation evidence</strong><span>${escapeHtml(preparation.status.replaceAll('_', ' '))}</span><span>${escapeHtml(preparation.freshness)} freshness</span><span>${escapeHtml(`${Math.round(Number(preparation.confidence || 0) * 100)}% confidence`)}</span><span>${escapeHtml(`${(preparation.evidence || []).length} evidence references`)}</span></div>` : '';
     const saved = [
       copy('Noticing the request in the inbox'),
       linked || draft.documentUrl ? copy('Finding the matching document') : null,
@@ -294,8 +296,9 @@ function renderApproval(task) {
       copy('Drafting the reply from that evidence')
     ].filter(Boolean);
     return ui`<div class="approval-ready"><div class="approval-kicker">READY FOR YOUR REVIEW</div><h3>Reply to ${escapeHtml(draft.to)}</h3>
-    <p class="approval-intro">A reply is prepared from the linked document and the email. Nothing has been sent.</p>
-    <ol class="advance-chain" aria-label="What already happened">
+     <p class="approval-intro">A reply is prepared from the linked document and the email. Nothing has been sent.</p>
+     ${preparationLedger}
+     <ol class="advance-chain" aria-label="What already happened">
       <li><strong>Noticed</strong><span>${escapeHtml(task.subject || 'Incoming request')} · ${escapeHtml(task.request?.source?.kind || 'email')}</span></li>
       <li><strong>Linked</strong><span>${escapeHtml(linked?.title || 'Document')}${linkReasons.length ? ui` · ${escapeHtml(linkReasons[0])}` : ''}</span></li>
       <li><strong>Verified</strong><span>${satisfied.length ? satisfied.map(item => escapeHtml(item.label || item.id)).join(' · ') : copy('No criterion recorded')}</span></li>
@@ -765,6 +768,9 @@ function renderTaskAction(task) {
     return `<div class="task-action"><h4>${nativeCopy('你的草稿已保留', 'Your draft is preserved')}</h4><p>${nativeCopy('来源发生了变化。请先核对最新依据，再决定是否更新草稿。', 'The source changed. Review the current evidence before updating your draft.')}</p><p class="draft-excerpt">${escapeHtml(task.draft.body)}</p><button class="text-button" data-copy-draft="${id}">${nativeCopy('复制草稿', 'Copy draft')}</button>${canReview ? `<button class="secondary-button" data-edit-draft="${id}">${nativeCopy('核对并保存草稿', 'Review and save draft')}</button>` : ''}${errorHTML}</div>`;
   }
   if (task.status === 'completed') return ui`<div class="task-action">${renderApproval(task)}${errorHTML}</div>`;
+  if (task.status === 'ready_for_approval' && task.preparation?.status === 'stale') {
+    return `<div class="task-action"><div class="action-error" role="status"><p>${nativeCopy('依据已经过期', 'The preparation is stale.')}</p><p>${nativeCopy('请先重新核对来源，当前内容不会发送。', 'Recheck the sources before continuing. Nothing from this preparation can be sent.')}</p></div>${errorHTML}</div>`;
+  }
   const presentationState = taskState(task, workspaceConnections(setupState));
   if (presentationState === 'source_disconnected') return `<div class="task-action"><button class="secondary-button" data-go="sources">${nativeCopy('重新连接来源', 'Reconnect source')}</button>${errorHTML}</div>`;
   if (presentationState === 'failed') {

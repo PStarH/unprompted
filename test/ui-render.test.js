@@ -211,6 +211,17 @@ test('a ready reply in the default run says why it is held and how to watch the 
   runtimeState.shadow = true;
 });
 
+test('stale preparation metadata keeps approval out of the task action surface', () => {
+  const html = renderTaskAction({
+    id: 'request:stale-preparation',
+    status: 'ready_for_approval',
+    preparation: { status: 'stale', freshness: 'stale', confidence: 0.4, evidence: [] },
+    draft: { to: 'alex@example.test', subject: 'Re: Northstar', body: 'Prepared text' }
+  });
+  assert.match(html, /依据已经过期|preparation is stale/i);
+  assert.doesNotMatch(html, /data-action="approve"/);
+});
+
 const isClosedTask = task => ['completed', 'cancelled'].includes(task.status) || (task.status === 'blocked' && !task.action);
 const needsTaskDecision = task => task.status === 'ready_for_approval' || (task.status === 'blocked' && Boolean(task.action));
 const attentionItems = new Function('visibleAttentionItems', `${extractFunction('attentionItems')}\nreturn attentionItems;`)(visibleAttentionItems);
