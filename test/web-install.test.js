@@ -23,7 +23,7 @@ test('web installation reads a selected folder, restores it after restart and di
   const start = async () => {
     server = await startFixtureServer({ ruleDemo: false, directory });
     assert.equal((await fixtureFetch(server.base, '/api/health')).status, 200);
-    const html = await (await fetch(server.base)).text();
+    const html = await (await fixtureFetch(server.base, '/')).text();
     assert.match(html, /id="taskContent"/);
     assert.match(html, /id="realtimePanel"/);
     assert.equal((await fetch(server.base + '/realtime-panel.js')).status, 200);

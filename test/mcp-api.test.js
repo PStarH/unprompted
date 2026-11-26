@@ -4,17 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startFixtureServer } from './browser/fixture-server.mjs';
+import { bootstrapFixtureSession, startFixtureServer } from './browser/fixture-server.mjs';
 
 async function bootstrap(fixture) {
-  const response = await fetch(fixture.base);
-  assert.equal(response.status, 200);
-  const setCookies = response.headers.getSetCookie();
-  const cookie = setCookies.map(value => value.split(';', 1)[0]).join('; ');
-  const csrf = setCookies.map(value => value.split(';', 1)[0]).find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
-  assert.ok(cookie.includes('unprompted_session='));
-  assert.ok(csrf);
-  return { cookie, csrf };
+  return bootstrapFixtureSession(fixture.base, fixture.bootstrapUrl);
 }
 
 const get = (fixture, session, pathname) => fetch(fixture.base + pathname, { headers: { cookie: session.cookie } });
