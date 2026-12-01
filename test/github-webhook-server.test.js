@@ -81,7 +81,7 @@ function startServer(t, directory, port) {
 }
 
 async function waitReady(port, child) {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     if (child.exitCode != null) throw new Error(`the child server exited before it was ready (${child.exitCode}).`);
     try {

@@ -476,7 +476,14 @@ test('a real child process stops on SIGINT with a bounded, parseable report', { 
     child.stderr.on('data', chunk => { stderr += chunk; });
     const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
 
-    await new Promise(resolve => setTimeout(resolve, 2500));
+    const readyDeadline = Date.now() + 30_000;
+    while (!stderr.includes('soak: ready to accept stop signals')) {
+      if (child.exitCode != null || child.signalCode != null) {
+        throw new Error(`the child exited before it was ready: ${JSON.stringify({ code: child.exitCode, signal: child.signalCode })} ${stdout} ${stderr}`);
+      }
+      if (Date.now() >= readyDeadline) throw new Error(`the child did not become ready: ${stdout} ${stderr}`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     child.kill('SIGINT');
     const status = await Promise.race([
       exited,

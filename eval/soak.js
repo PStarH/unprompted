@@ -1883,6 +1883,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const onSignal = () => controller.abort();
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  process.stderr.write('soak: ready to accept stop signals\n');
 
   const report = await runSoak({ ...options, signal: controller.signal });
   console.log(JSON.stringify({

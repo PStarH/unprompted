@@ -432,8 +432,10 @@ export const SCENARIOS = [
         label: 'the request arrives with nothing to verify it',
         events: [
           emailEvent({ id: 'sr-1', subject: 'Cygnet migration report', at: T0,
-            // Far deadline so this fixture measures the stall path, not deadline pressure.
-            body: 'Please update the Cygnet migration report with the newest experiment results and share it by 2026-12-01.' })
+            // Far deadline (well outside the 3-day risk window from "today") so this fixture
+            // measures the stall path, not deadline pressure. 2026-12-01 was "today" when
+            // this preview ran and raised a deadline instead of a stall blocker.
+            body: 'Please update the Cygnet migration report with the newest experiment results and share it by 2027-06-01.' })
         ],
         expect: {
           requestFound: true, complete: false, status: 'waiting_for_information',

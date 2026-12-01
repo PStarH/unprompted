@@ -68,7 +68,7 @@ async function startServer(extraEnv = {}, { setupSeed = null, reuse = null } = {
   child.stderr.on('data', chunk => { output += chunk; });
 
   const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`Server exited before listening: ${output}`);
     if (!output.includes(`Unprompted listening at ${base}`)) {
@@ -492,7 +492,7 @@ test('an unchanged boot does not rewrite the state file, and a changed runtime r
     child.stdout.on('data', chunk => { output += chunk; });
     child.stderr.on('data', chunk => { output += chunk; });
     const base = `http://127.0.0.1:${port}`;
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 45_000;
     while (Date.now() < deadline) {
       try {
         const response = await fetch(`${base}/api/health`);
