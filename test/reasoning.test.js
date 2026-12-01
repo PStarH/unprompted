@@ -54,6 +54,25 @@ test('a configured model provider is available without an api key being mandator
   assert.equal(reasoner.status().model, 'm-1');
 });
 
+test('the model timeout can be configured without changing the default', () => {
+  const defaults = createReasoner({ UNPROMPTED_MODEL_BASE_URL: 'https://example.test/v1', UNPROMPTED_MODEL_NAME: 'm-1' });
+  assert.equal(defaults.timeoutMs, 20000);
+  const slower = createReasoner({
+    UNPROMPTED_MODEL_BASE_URL: 'https://example.test/v1',
+    UNPROMPTED_MODEL_NAME: 'm-1',
+    UNPROMPTED_MODEL_TIMEOUT_MS: '45000'
+  });
+  assert.equal(slower.timeoutMs, 45000);
+  for (const invalid of ['0', '-1', 'abc']) {
+    const reasoner = createReasoner({
+      UNPROMPTED_MODEL_BASE_URL: 'https://example.test/v1',
+      UNPROMPTED_MODEL_NAME: 'm-1',
+      UNPROMPTED_MODEL_TIMEOUT_MS: invalid
+    });
+    assert.equal(reasoner.timeoutMs, 20000, invalid);
+  }
+});
+
 test('the provider status never exposes the api key', () => {
   const reasoner = createReasoner({
     UNPROMPTED_MODEL_BASE_URL: 'https://example.test/v1', UNPROMPTED_MODEL_NAME: 'm-1', UNPROMPTED_MODEL_API_KEY: 'super-secret'

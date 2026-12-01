@@ -124,7 +124,9 @@ one. The adapter expects an OpenAI-compatible chat-completions endpoint.
 The model cannot approve actions, grant permissions, or declare completion.
 The legacy assist mode remains available when the role is not `primary`; it
 adds interpretation only where deterministic coverage is incomplete. The
-`UNPROMPTED_MODEL_MAX_CALLS_PER_MINUTE` bounds model calls.
+`UNPROMPTED_MODEL_MAX_CALLS_PER_MINUTE` bounds model calls. For slower local
+providers, raise `UNPROMPTED_MODEL_TIMEOUT_MS` (default: 20000 ms); it bounds
+one model response, not the whole task.
 
 ### Pi tool loop
 

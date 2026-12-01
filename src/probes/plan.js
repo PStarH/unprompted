@@ -400,7 +400,7 @@ export function validateProposal(proposal, request) {
       requiredKeywords: (Array.isArray(proposal.requiredKeywords) ? proposal.requiredKeywords : [])
         .filter(item => typeof item === 'string').map(item => item.toLowerCase().trim())
         .filter(item => item.length > 2 && item.length <= MAX_KEYWORD_CHARS).slice(0, 8),
-      requiredAnyKeywords: [],
+      requiredAnyKeywords: conceptFor(concept)?.synonyms || [],
       builtinProbe: null,
       bounds: { ...DEFAULT_BOUNDS, ...QUERY_BOUNDS },
       justification,

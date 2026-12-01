@@ -187,6 +187,31 @@ test('a valid proposal is accepted and becomes a probe bound to a registered pro
   assert.equal(outcome.spec.justified, true);
 });
 
+test('a model proposal for one metric cannot cite a different labelled metric', () => {
+  const base = request({
+    subjectEntity: 'Northstar', deliverable: 'proposal',
+    text: 'Update the Northstar proposal with control and treatment conversion results.',
+    requiredContent: [{ text: 'control conversion results' }, { text: 'treatment conversion results' }]
+  });
+  const proposal = {
+    concept: 'treatment conversion result', criterionLabel: 'Include treatment conversion result',
+    provider: 'document_text', strategies: ['labelled_value', 'section_body'],
+    keywords: ['treatment', 'conversion', 'results'],
+    justification: 'treatment conversion results', expectedEvidence: 'a treatment conversion result'
+  };
+  const outcome = validateProposal(proposal, base);
+  assert.equal(outcome.ok, true);
+  assert.ok(outcome.spec.requiredAnyKeywords.includes('treatment'));
+  const plan = applyModelProposals(buildDeterministicPlan(base), [proposal], base);
+  const spec = plan.specs.find(item => item.origin === 'model');
+  const document = documentWith('# Northstar proposal\n\nControl: 8.1% conversion (600 participants)\nTreatment: 10.4% conversion (600 participants)\n');
+  const criteria = assessPlan(plan, { documents: [document], runRecords: {} }).criteria;
+  const modelCriterion = criteria.find(item => item.id === spec.criterionId);
+  assert.equal(modelCriterion.status, 'satisfied');
+  assert.match(modelCriterion.evidence[0].excerpt, /Treatment:/);
+  assert.doesNotMatch(modelCriterion.evidence[0].excerpt, /Control:/);
+});
+
 test('merging proposals deduplicates, records rejections, and never grows unbounded', () => {
   const base = request({ requiredContent: [{ text: 'vendor reconciliation notes' }] });
   const plan = buildDeterministicPlan(base);

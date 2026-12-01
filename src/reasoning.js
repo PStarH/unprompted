@@ -16,7 +16,7 @@
  *   - a bounded number of calls per request and per minute
  *   - a concurrency ceiling
  *   - request and response size limits
- *   - a hard timeout
+ *   - a hard timeout, configurable with UNPROMPTED_MODEL_TIMEOUT_MS
  *   - a failure is reported as a failure. It is never converted into a negative
  *     assessment result, and a timeout never means "work is incomplete".
  */
@@ -609,11 +609,16 @@ export function createReasoner(env = process.env, { fetchImpl, piRuntimeOptions,
   if (!['classic', 'pi'].includes(harness)) return new NullReasoner(`Unknown agent harness: ${harness}`);
   if (harness === 'pi' && !piSupported()) return new NullReasoner('Pi requires Node.js 22.19 or newer.');
   const Reasoner = harness === 'pi' ? PiReasoner : OpenAiCompatibleReasoner;
+  const limit = (name, fallback) => {
+    const value = Number(env[name]);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  };
   const reasoner = new Reasoner({
     baseUrl,
     model,
     protocol,
     apiKey: env.UNPROMPTED_MODEL_API_KEY || null,
+    timeoutMs: limit('UNPROMPTED_MODEL_TIMEOUT_MS', REASONING_LIMITS.timeoutMs),
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(harness === 'pi' ? { runtimeOptions: piRuntimeOptions || {} } : {}),
     ...(tokenBudget ? { tokenBudget } : {}),

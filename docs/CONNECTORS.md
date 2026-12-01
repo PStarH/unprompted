@@ -247,7 +247,9 @@ text to-dos in a supported local text document are tracked. `- [ ]`, `TODO:` and
 `☐` are supported; ordinary prose stays context. The Notes scripting interface
 does not expose native checklist completion reliably, so native Notes checkboxes
 are not a supported completion signal. A checked or removed source to-do never
-counts as verified agent completion.
+counts as verified agent completion. Local-folder and Notes to-dos are trackers
+only: they stay in "Following" state and never become a prepared reply or send
+action. They are not a shortcut for starting a deliverable.
 Local document viewing links work only on this computer. Local text can supply
 evidence, but external document delivery waits for a shareable document source;
 Unprompted does not send the recipient a loopback link.
