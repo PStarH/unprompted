@@ -39,6 +39,7 @@ import { traceEntry, appendTrace, explainDecision, summariseDecision } from './t
 import { TaskServices } from './task-services.js';
 import { projectWorkspaceTaskManagement } from './task-management.js';
 import { draftReviewToken, preparedWorkReviewToken } from './draft-review.js';
+import { composeReplyBody, uniqueFindings } from './reply-composition.js';
 import { REASONING_RECOVERY, reasoningFailure, reasoningMayResume, effectiveReasoningAttempts } from './reasoning-recovery.js';
 import { isModelBudgetExhausted, modelFailureDetail } from './model-control.js';
 import { rememberReasonerUsage } from './reasoner-scope.js';
@@ -2271,27 +2272,24 @@ export class WorkEngine {
    */
   #buildDraft(task, document, criteria, freshness, claims) {
     const provider = this.#providerForTask(task);
-    const satisfied = criteria.filter(item => item.status === 'satisfied').map(item => item.label.toLowerCase());
     const link = resolveDocumentLink(document, this.baseUrl);
     const unsupported = claims.filter(item => !item.supported);
-    const freshnessVerified = freshness.status === 'verified';
     const runDate = freshness.documentRunDate || criteria.find(item => item.id === 'run_date')?.evidence?.[0]?.excerpt || null;
-
-    const lines = ['Hi,', ''];
-    lines.push(
-      freshnessVerified && runDate
-        ? `The ${task.request.subjectEntity} ${task.request.deliverable} now contains the latest results, from the ${runDate} run.`
-        : runDate
-          ? `The ${task.request.subjectEntity} ${task.request.deliverable} now contains the results from the ${runDate} run.`
-          : `The ${task.request.subjectEntity} ${task.request.deliverable} has been updated as requested.`
-    );
-    if (satisfied.length) lines.push(`It covers ${satisfied.join(', ')}.`);
-    lines.push('', 'The revised document is here:', '', link);
-    if (document.source === 'simulated') {
-      lines.push('', '(This is a local simulation link; it is not reachable from outside this machine.)');
-    }
-    lines.push('', 'Best,', (task.request.source.to || 'User').split('@')[0].replace(/^./, character => character.toUpperCase()));
-    const body = lines.join('\n');
+    // The reply carries the verified findings themselves. The criterion labels
+    // remain available to the interface as `satisfiedCriteria`, but a recipient
+    // cannot read them, and they are not the message.
+    const findings = uniqueFindings(criteria);
+    const recipientName = (task.request.source.to || 'User').split('@')[0].replace(/^./, character => character.toUpperCase());
+    const body = composeReplyBody({
+      subjectEntity: task.request.subjectEntity,
+      deliverable: task.request.deliverable,
+      findings,
+      runDate,
+      freshnessStatus: freshness.status,
+      documentUrl: link,
+      simulationOnly: document.source === 'simulated',
+      recipientName
+    });
 
     return {
       to: task.sender,
@@ -2308,6 +2306,7 @@ export class WorkEngine {
       claims: claims.map(item => ({ id: item.id, text: item.text, supported: item.supported })),
       withheldClaims: unsupported.map(item => ({ id: item.id, text: item.text, reason: item.note })),
       satisfiedCriteria: criteria.filter(item => item.status === 'satisfied').map(item => item.label),
+      statedFindings: findings.map(finding => ({ criterionId: finding.criterionId, value: finding.value })),
       simulationOnly: document.source === 'simulated'
     };
   }

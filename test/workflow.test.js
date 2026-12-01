@@ -531,3 +531,21 @@ test('every event carries its source so simulated activity is never presented as
   assert.equal(draft.simulationOnly, true);
   assert.equal(draft.live, false);
 });
+
+test('the prepared reply carries the verified values, not internal criterion labels', () => {
+  const env = setup();
+  try {
+    ready(env);
+    const body = task(env).draft.body;
+    // The recipient reads this text. It must contain the actual findings.
+    assert.match(body, /1,200/, 'the reply must state the sample size');
+    assert.match(body, /8\.1%/, 'the reply must state the control result');
+    assert.match(body, /10\.4%/, 'the reply must state the treatment result');
+    // Internal acceptance labels are not a client-facing message.
+    assert.doesNotMatch(body, /it covers/i, 'the reply must not dump criterion labels');
+    assert.doesNotMatch(body, /include sample size/i, 'the reply must not dump model-derived requirement labels');
+    assert.doesNotMatch(body, /a control-group result/i, 'the reply must not dump builtin probe labels');
+    // The evidence still has to be traceable, so the reply names its source.
+    assert.match(body, /northstar/i);
+  } finally { env.store.close(); }
+});
