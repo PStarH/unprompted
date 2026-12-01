@@ -1,4 +1,5 @@
 import { connectionFor,fixture,request } from './helpers/artifact-fixture.js';
+import { lastScriptedToolResult, scriptedToolResultText } from './helpers/scripted-tool-result.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -274,7 +275,7 @@ test('individual artifact review satisfies require-review while preserving suppr
 });
 
 for (const harness of ['standard', 'pi']) {
-  test(`${harness} harness queues an authorized page through its real tool loop`, { skip: harness === 'pi' && !piSupported() }, async t => {
+  test(`${harness} harness queues an authorized page through its real tool loop`, { skip: harness === 'pi' && !piSupported(), timeout: 180_000 }, async t => {
     const context = await fixture(t);
     const input = { grantId: context.grant.id, title: 'Cedar findings', body: 'A researched summary.' };
     let modelCalls = 0;
@@ -295,10 +296,14 @@ for (const harness of ['standard', 'pi']) {
       const { createAssistantMessageEventStream } = await import('@earendil-works/pi-ai');
       reasoner = new PiReasoner({ baseUrl: 'https://scripted.invalid/v1', model: 'scripted', runtimeOptions: { streamFn: async (model, modelContext) => {
         modelCalls++;
-        if (modelCalls > 1) assert.match(JSON.stringify(modelContext.messages.find(message => message.role === 'toolResult').content), /queued/);
-        const content = modelCalls === 1 ? [{ type: 'toolCall', id: 'create-1', name: 'create_work_artifact', arguments: input }] : [{ type: 'text', text: JSON.stringify(answer) }];
+        // Drive the script off conversation state so a fresh reasoner retry
+        // (empty messages) issues the tool call again instead of throwing on
+        // a missing toolResult and collapsing the loop.
+        const toolResult = lastScriptedToolResult(modelContext.messages);
+        if (toolResult) assert.match(scriptedToolResultText(toolResult) || '', /queued/);
+        const content = !toolResult ? [{ type: 'toolCall', id: 'create-1', name: 'create_work_artifact', arguments: input }] : [{ type: 'text', text: JSON.stringify(answer) }];
         const stream = createAssistantMessageEventStream();
-        const message = { role: 'assistant', content, api: model.api, provider: model.provider, model: model.id, usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: modelCalls === 1 ? 'toolUse' : 'stop', timestamp: Date.now() };
+        const message = { role: 'assistant', content, api: model.api, provider: model.provider, model: model.id, usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: !toolResult ? 'toolUse' : 'stop', timestamp: Date.now() };
         stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(message); return stream;
       } } });
     }

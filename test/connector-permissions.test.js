@@ -14,6 +14,7 @@ import { piSupported } from '../src/pi-runtime.js';
 import { PermissionPolicy } from '../src/permissions.js';
 import { fitToolCatalog } from '../src/tool-catalog.js';
 import { oauthScopes, withOAuthScopes } from '../src/oauth-scopes.js';
+import { lastScriptedToolResult, scriptedToolResultText } from './helpers/scripted-tool-result.js';
 const response = (body, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 function connector(fetchImpl) {
   const c = new Connector({ id: 'github', kind: 'code', fetchImpl });
@@ -208,9 +209,11 @@ for (const harness of ['standard', 'pi']) {
     } else {
       const { createAssistantMessageEventStream } = await import('@earendil-works/pi-ai');
       reasoner = new PiReasoner({ baseUrl: 'https://model.invalid/v1', model: 'fixture', runtimeOptions: { streamFn: async (model, context) => {
-        calls++; if (calls > 1) assert.match(JSON.stringify(context.messages.find(message => message.role === 'toolResult').content), /accepted/);
-        const content = calls === 1 ? [{ type: 'toolCall', id: 'update-1', name: 'platform_api', arguments: args }] : [{ type: 'text', text: JSON.stringify(answer) }];
-        const stream = createAssistantMessageEventStream(), message = { role: 'assistant', content, api: model.api, provider: model.provider, model: model.id, usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: calls === 1 ? 'toolUse' : 'stop', timestamp: Date.now() };
+        calls++;
+        const toolResult = lastScriptedToolResult(context.messages);
+        if (toolResult) assert.match(scriptedToolResultText(toolResult) || '', /accepted/);
+        const content = !toolResult ? [{ type: 'toolCall', id: 'update-1', name: 'platform_api', arguments: args }] : [{ type: 'text', text: JSON.stringify(answer) }];
+        const stream = createAssistantMessageEventStream(), message = { role: 'assistant', content, api: model.api, provider: model.provider, model: model.id, usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: !toolResult ? 'toolUse' : 'stop', timestamp: Date.now() };
         stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(message); return stream;
       } } });
     }

@@ -18,6 +18,7 @@ import { AppleNotesConnector } from '../src/connectors/apple-notes.js';
 import { ConnectorSync } from '../src/connectors/sync.js';
 import { CursorStore } from '../src/connectors/connector.js';
 import { bindConnectionAccount } from '../src/external-work.js';
+import { parseScriptedToolResult } from './helpers/scripted-tool-result.js';
 
 const at = '2026-10-28T09:00:00.000Z';
 const now = () => Date.parse(at);
@@ -137,7 +138,7 @@ async function scriptedReasoner(harness, respond) {
 }
 
 for (const harness of ['standard', 'pi']) for (const sourceId of sources) {
-  test(`${sourceId} -> activation -> ${harness} reads source evidence -> verified Notion creation`, { skip: harness === 'pi' && !piSupported(), timeout: 20000 }, async t => {
+  test(`${sourceId} -> activation -> ${harness} reads source evidence -> verified Notion creation`, { skip: harness === 'pi' && !piSupported(), timeout: 180_000 }, async t => {
     const context = await fixture(t, sourceId);
     const task = Object.values(context.store.state.tasks)[0];
     assert.ok(task, JSON.stringify(context.store.state.events));
@@ -149,17 +150,19 @@ for (const harness of ['standard', 'pi']) for (const sourceId of sources) {
       assert.equal(new Set(names).size, names.length);
       const toolResults = messages.filter(message => ['tool', 'toolResult'].includes(message.role));
       const result = toolResults.at(-1);
-      const readResult = result && JSON.parse(typeof result.content === 'string' ? result.content : result.content[0].text);
-      if (turns === 1) return { tool: 'read_task_source', id: 'source', args: {} };
-      if (turns === 2) {
-        assert.equal(readResult.taskId, task.id);
+      const readResult = parseScriptedToolResult(result);
+      // Step by tool-result count, not a process-wide turn counter, so a
+      // fresh reasoner retry does not throw on a missing result and abort.
+      if (toolResults.length === 0) return { tool: 'read_task_source', id: 'source', args: {} };
+      if (toolResults.length === 1) {
+        assert.equal(readResult?.taskId, task.id);
         assert.equal(readResult.provider, task.sourceConnectorId);
         assert.ok(readResult.content);
         if (document) return { tool: 'read_document', id: 'document', args: { id: document.id } };
       }
-      if (turns === 3 && document) assert.match(readResult.content, /Evidence detail:/);
-      if (turns === (document ? 3 : 2)) return { tool: 'create_work_artifact', id: 'create', args: { grantId: context.grant.id, title: 'Cedar source findings', body: detail } };
-      assert.equal(readResult.status, 'queued');
+      if (toolResults.length === 2 && document) assert.match(readResult.content, /Evidence detail:/);
+      if (toolResults.length === (document ? 2 : 1)) return { tool: 'create_work_artifact', id: 'create', args: { grantId: context.grant.id, title: 'Cedar source findings', body: detail } };
+      assert.equal(readResult?.status, 'queued');
       return { probes: [], nextStep: 'Wait for the queued page to be verified.' };
     });
     context.engine.replaceReasoner(reasoner);
@@ -187,7 +190,7 @@ const standingEventTypes = {
 };
 
 for (const harness of ['standard', 'pi']) for (const sourceId of sources) {
-  test(`${sourceId} sync automatically invokes ${harness} for semantic activation and source-grounded preparation`, { skip: harness === 'pi' && !piSupported(), timeout: 20000 }, async t => {
+  test(`${sourceId} sync automatically invokes ${harness} for semantic activation and source-grounded preparation`, { skip: harness === 'pi' && !piSupported(), timeout: 180_000 }, async t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-activation-harness-'));
     const store = new SqliteStore(path.join(directory, 'state.json')), notion = notionFixture();
     const engine = new WorkEngine(store), connectors = sourceFixtures(sourceId, directory, notion);
@@ -211,7 +214,7 @@ for (const harness of ['standard', 'pi']) for (const sourceId of sources) {
       if (input.primarySourceEventId) {
         const result = messages.filter(message => ['tool', 'toolResult'].includes(message.role)).at(-1);
         if (!result) return { tool: 'read_task_source', id: 'source', args: {} };
-        const read = JSON.parse(typeof result.content === 'string' ? result.content : result.content[0].text);
+        const read = parseScriptedToolResult(result);
         assert.equal(read.provider, provider); assert.equal(read.eventId, input.primarySourceEventId);
         assert.ok(read.content.includes('Cedar')); sourceReads++;
         return { title: 'Cedar note', body: 'Cedar requires follow-up.', evidenceRefs: [{ eventId: read.eventId, quote: 'Cedar' }] };

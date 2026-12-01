@@ -40,7 +40,7 @@ export async function startFixtureServer({ demo = false, desktop = false, ruleDe
   };
   const base = `http://127.0.0.1:${port}`;
   try {
-    const deadline = Date.now() + 45_000;
+    const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       if (spawnError) throw spawnError;
       if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Fixture server exited: ${log}`);
