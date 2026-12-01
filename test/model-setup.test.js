@@ -8,6 +8,7 @@ import { LocalSetupStore } from '../src/setup.js';
 import { WorkEngine } from '../src/engine.js';
 import { JsonStore } from '../src/store.js';
 import { buildScenario } from '../src/connectors/simulated.js';
+import { createReasoner } from '../src/reasoning.js';
 
 const response = content => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 const reading = { deliverable: 'proposal', subjectEntity: 'Cedar', intent: 'update_and_send', requiredContent: [{ text: 'sample size', sourceQuote: 'sample size', sourceField: 'body' }] };
@@ -43,6 +44,13 @@ test('model setup preserves a key only for the same endpoint and never accepts c
   assert.throws(() => normalizeModelSettings({ baseUrl: 'https://user:password@provider.example/v1', model: 'model' }), /without credentials/);
   assert.throws(() => normalizeModelSettings({ baseUrl: 'https://provider.example/v1?key=private', model: 'model' }));
   assert.equal(normalizeModelSettings({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'local' }).apiKey, null);
+  assert.throws(() => normalizeModelSettings({ baseUrl: 'http://remote.example/v1', model: 'remote' }), /Remote model endpoints must use HTTPS/);
+});
+
+test('environment reasoner rejects non-loopback plain HTTP endpoints', () => {
+  const reasoner = createReasoner({ UNPROMPTED_MODEL_BASE_URL: 'http://remote.example/v1', UNPROMPTED_MODEL_NAME: 'remote' });
+  assert.equal(reasoner.available(), false);
+  assert.match(reasoner.status().detail, /HTTPS/);
 });
 
 test('connection verification requires a provider response, uses only invented content, and activates primary reasoning', async () => {

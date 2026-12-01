@@ -11,8 +11,12 @@ export function normalizeModelSettings(input, previous = {}) {
   if (!input || typeof input !== 'object') throw new ModelSetupError('MODEL_CONFIG_INVALID', 'Enter a model endpoint and model ID.');
   let url;
   try { url = new URL(String(input.baseUrl || '').trim()); } catch { throw new ModelSetupError('MODEL_CONFIG_INVALID', 'Enter a valid model endpoint URL.'); }
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new ModelSetupError('MODEL_CONFIG_INVALID', 'Use an HTTP or HTTPS endpoint without credentials, query parameters or fragments.');
+  }
+  if (url.protocol === 'http:' && !localHost) {
+    throw new ModelSetupError('MODEL_CONFIG_INVALID', 'Remote model endpoints must use HTTPS; HTTP is allowed only for localhost.');
   }
   const protocol = input.protocol || previous.protocol || DEFAULT_MODEL_PROTOCOL;
   if (!isModelProtocol(protocol)) throw new ModelSetupError('MODEL_CONFIG_INVALID', `Choose a supported API protocol (${MODEL_PROTOCOLS.join(', ')}).`);

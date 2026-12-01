@@ -603,6 +603,11 @@ export function createReasoner(env = process.env, { fetchImpl, piRuntimeOptions,
   const baseUrl = env.UNPROMPTED_MODEL_BASE_URL;
   const model = env.UNPROMPTED_MODEL_NAME;
   if (!baseUrl || !model) return new NullReasoner();
+  let endpoint;
+  try { endpoint = new URL(String(baseUrl)); } catch { return new NullReasoner('Invalid model endpoint URL.'); }
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+  if (endpoint.protocol === 'http:' && !localHost) return new NullReasoner('Remote model endpoints must use HTTPS; HTTP is allowed only for localhost.');
+  if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return new NullReasoner('Invalid model endpoint URL.');
   const protocol = env.UNPROMPTED_MODEL_PROTOCOL || DEFAULT_MODEL_PROTOCOL;
   if (!isModelProtocol(protocol)) return new NullReasoner(`Unknown model protocol: ${protocol}. Choose ${MODEL_PROTOCOLS.join(', ')}.`);
   const harness = env.UNPROMPTED_AGENT_HARNESS || 'classic';
