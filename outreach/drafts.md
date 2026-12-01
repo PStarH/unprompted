@@ -1,5 +1,7 @@
 # Outreach drafts — 2026-12-01 unsigned preview
 
+Public go-live was deferred to the morning of 2026-12-02 (Asia/Shanghai). These drafts stay unpublished until an explicit send instruction.
+
 Status: drafts only. Do not post, email, tweet, or open GitHub Discussions until there is an explicit instruction to send a named message to a named audience.
 
 These notes replace earlier t32u draft language with facts from the 2026-12-01 Asia/Shanghai preview work. Historical `outreach/drafts.md` was not present in this preview worktree, so this file is newly written rather than a line-by-line refresh of a prior copy.
