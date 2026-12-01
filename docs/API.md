@@ -100,7 +100,7 @@ permissions.
 | Method | Path | Purpose / body |
 | --- | --- | --- |
 | GET | `/api/durable` | Actual SQLite configuration, bounded job metadata, retrieval/context/attention/learning settings |
-| GET | `/api/model-usage` | Record-only token totals for the last 30 days, grouped by provider, protocol and model. This ledger does not influence routing, budgets or completions |
+| GET | `/api/model-usage` | Record-only token totals for the last 30 days, grouped by provider, protocol and model. `nonCachedInput` is uncached prompt tokens; `total` is `nonCachedInput + output + cacheRead + cacheWrite`. Legacy `input` is unchanged and may include cache reads. This ledger does not influence routing, budgets or completions |
 | GET | `/api/artifact-grants` | Authorized creation destinations, account availability and existing grants |
 | POST | `/api/artifact-grants` | `connectorId` (`google`, `microsoft`, `notion`, `apple_notes`), exact `targetId`, `confirmed:true`, optional `project`, `taskId`, `automatic` (default true); authorizes creation in that account and destination |
 | POST | `/api/artifact-grants/:id/revoke` | Stop future creation under that grant; dispatched outcomes still require reconciliation |

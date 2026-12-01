@@ -4,6 +4,8 @@ import { responseUsage } from '../src/model-protocol.js';
 import { OpenAiCompatibleReasoner } from '../src/reasoning.js';
 import { completeWithTools } from '../src/tool-loop.js';
 import { openActivationReplay } from '../src/durable/activation-replay.js';
+import { TokenBudgetService } from '../src/durable/token-budget.js';
+import { TokenRequestAccounting } from '../src/token-accounting.js';
 
 test('responseUsage normalizes each provider protocol', () => {
   assert.deepEqual(responseUsage('chat-completions', {
@@ -62,6 +64,70 @@ test('the usage summary totals every row even when the grouped list is capped', 
   assert.equal(summary.total.calls, 55);
   assert.equal(summary.total.input, 55);
   assert.equal(summary.byProviderModel.length, 50);
+});
+
+test('usage projects canonical nonCachedInput and total without double-counting cache reads', async t => {
+  const env = openActivationReplay();
+  t.after(() => env.close());
+  const accounting = new TokenRequestAccounting(new TokenBudgetService(env.runtime.database));
+
+  const settle = (protocol, payload, body) => {
+    const { attempt } = accounting.prepare({ protocol, payload, scope: 'workspace' });
+    accounting.markDispatched(attempt);
+    return accounting.settleResponse(attempt, { protocol, body });
+  };
+
+  const chatBody = {
+    choices: [{ message: { content: '{}' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 120, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 20 } }
+  };
+  const messagesBody = {
+    usage: { input_tokens: 100, output_tokens: 30, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 }
+  };
+  const chatSettlement = settle('chat-completions', { model: 'm-chat', messages: [{ role: 'user', content: 'hello' }] }, chatBody);
+  const messagesSettlement = settle('messages', { model: 'm-messages', messages: [{ role: 'user', content: 'hello' }] }, messagesBody);
+
+  // OpenAI-style `input` includes cached tokens; the legacy field stays as
+  // reported while the canonical fields count the cache read exactly once.
+  const chat = env.runtime.usage.record({
+    provider: 'openai-compatible', protocol: 'chat-completions', model: 'm-chat', ...responseUsage('chat-completions', chatBody)
+  });
+  assert.equal(chat.input, 120);
+  assert.equal(chat.nonCachedInput, 100);
+  assert.equal(chat.total, 150);
+  assert.equal(chat.nonCachedInput + chat.output + chat.cacheRead, 150, 'cache read is counted once');
+  assert.notEqual(chat.input + chat.output + chat.cacheRead, 150, 'raw input plus cache read double-counts');
+
+  // Anthropic already separates input and cache components, and the Pi SDK
+  // normalizes `input` the same way; neither should subtract cacheRead.
+  const messages = env.runtime.usage.record({
+    provider: 'anthropic', protocol: 'messages', model: 'm-messages', ...responseUsage('messages', messagesBody)
+  });
+  assert.equal(messages.nonCachedInput, 100);
+  assert.equal(messages.nonCachedInput + messages.output + messages.cacheRead, 150);
+  assert.equal(messages.total, 155);
+  const pi = env.runtime.usage.record({ provider: 'pi', protocol: 'chat-completions', model: 'm-pi', input: 100, output: 30, cacheRead: 20, cacheWrite: 0 });
+  assert.equal(pi.nonCachedInput, 100);
+  assert.equal(pi.total, 150);
+
+  const summary = env.runtime.usage.summary();
+  assert.equal(summary.total.calls, 3);
+  // Legacy aggregation fields are unchanged.
+  assert.equal(summary.total.input, 320);
+  assert.equal(summary.total.output, 90);
+  assert.equal(summary.total.cacheRead, 60);
+  assert.equal(summary.total.cacheWrite, 5);
+  // Canonical projection: 100 + 100 + 100 non-cached input; 150 + 155 + 150 total.
+  assert.equal(summary.total.nonCachedInput, 300);
+  assert.equal(summary.total.total, 455);
+  assert.equal(summary.total.nonCachedInput + summary.total.output + summary.total.cacheRead + summary.total.cacheWrite, summary.total.total);
+  assert.equal(chatSettlement.actual.total, 150);
+  assert.equal(messagesSettlement.actual.total, 155);
+  assert.equal(chatSettlement.actual.total + messagesSettlement.actual.total, 305);
+  const rows = new Map(summary.byProviderModel.map(row => [row.model, row]));
+  assert.equal(rows.get('m-chat').total, chatSettlement.actual.total);
+  assert.equal(rows.get('m-messages').total, messagesSettlement.actual.total);
+  assert.equal(rows.get('m-pi').total, 150);
 });
 
 test('the engine binds a reasoner usage sink to the workspace ledger once', async t => {
