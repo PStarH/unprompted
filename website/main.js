@@ -1,6 +1,8 @@
+/* main.js */
 /* Presentation only. No accounts, analytics, storage, or application API calls. */
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const fallbackDynamic = window.unpromptedCopy?.dynamic?.en || { connectors: {}, steps: {}, scenarios: {} };
 
 const menu = $('.menu-toggle');
 const navigation = $('#navigation');
@@ -23,17 +25,10 @@ document.addEventListener('keydown', event => {
   }
 });
 
-const connectorDescriptions = {
-  "gmail": "Email requests, with the surrounding conversation.",
-  "drive": "Project documents and reference material.",
-  "github": "Assigned issues, review requests and repository changes.",
-  "slack": "Requests from direct and group direct messages.",
-  "notion": "Context from the pages you select.",
-  "outlook": "Requests from your Outlook inbox."
-};
 $$('[data-connector]').forEach(button => button.addEventListener('click', () => {
   $$('[data-connector]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-  $('#connector-description').textContent = window.unpromptedLanguage?.dynamic.connectors[button.dataset.connector] || connectorDescriptions[button.dataset.connector];
+  const connectors = window.unpromptedLanguage?.dynamic.connectors || fallbackDynamic.connectors;
+  $('#connector-description').textContent = connectors[button.dataset.connector] || '';
 }));
 
 // Manual-activation tabs: arrow keys move focus; Enter/Space activates a tab.
@@ -55,21 +50,6 @@ $$('[role="tablist"]').forEach(tablist => {
   });
 });
 
-const steps = {
-  "notice": {
-    "title": "Reply prepared",
-    "description": "Edit the reply or preview approval."
-  },
-  "prepare": {
-    "title": "Brief ready",
-    "description": "Download a copy to use."
-  },
-  "verify": {
-    "title": "Document checked",
-    "description": "The evidence is available on demand."
-  }
-};
-
 function selectTab(button, panel) {
   $$('[role="tab"]', button.closest('[role="tablist"]')).forEach(tab => {
     tab.setAttribute('aria-selected', String(tab === button));
@@ -77,6 +57,7 @@ function selectTab(button, panel) {
   });
   panel.setAttribute('aria-labelledby', button.id);
 }
+
 function showResult(key) {
   const button = $(`[data-step="${key}"]`);
   if (!button) return;
@@ -86,53 +67,41 @@ function showResult(key) {
     frame.classList.toggle('is-active', active);
     frame.setAttribute('aria-hidden', String(!active));
   });
-  const text = window.unpromptedLanguage?.dynamic.steps[key] || steps[key];
-  $('#product-title').textContent = text.title;
-  $('#product-description').textContent = text.description;
-}
-window.unpromptedExperience = { showResult, showScenario };
-$$('[data-step]').forEach(button => button.addEventListener('click', () => {
-  const key = button.dataset.step;
-  if (!window.unpromptedExperience.goToResult?.(key)) showResult(key);
-}));
-
-const scenarios = {
-  "followup": {
-    "image": "followup-change",
-    "source": "Source changes",
-    "status": "Context rechecked",
-    "result": "When the source changes, outdated drafts can be withdrawn.",
-    "boundary": "No external action without permission."
-  },
-  "evidence": {
-    "image": "followup-wait",
-    "source": "Waiting for a reply",
-    "status": "Watching for the answer",
-    "result": "Work continues when the missing reply arrives.",
-    "boundary": "No external action without permission."
-  },
-  "change": {
-    "image": "followup-resume",
-    "source": "Interrupted work",
-    "status": "Progress saved",
-    "result": "It rechecks the context and continues from saved progress.",
-    "boundary": "No external action without permission."
+  const text = (window.unpromptedLanguage?.dynamic.steps || fallbackDynamic.steps)[key];
+  if (text) {
+    $('#product-title').textContent = text.title;
+    $('#product-description').textContent = text.description;
   }
+}
+
+const scenarioComponents = {
+  followup: 'followup-change',
+  evidence: 'followup-wait',
+  change: 'followup-resume'
 };
+
 function showScenario(key) {
   const button = $(`[data-scenario="${key}"]`);
   if (!button) return;
   selectTab(button, $('#scenario-panel'));
-  const scenario = scenarios[key];
-  const text = window.unpromptedLanguage?.dynamic.scenarios[key] || scenario;
+  const componentName = scenarioComponents[key];
+  const text = (window.unpromptedLanguage?.dynamic.scenarios || fallbackDynamic.scenarios)[key];
+  if (!componentName || !text) return;
   $('#scenario-source').textContent = text.source;
   const component = $('#scenario-component');
-  component.dataset.component = scenario.image;
-  component.innerHTML = window.unpromptedComponents.render(scenario.image);
+  component.dataset.component = componentName;
+  component.innerHTML = window.unpromptedComponents.render(componentName);
   $('#example-status').textContent = text.status;
   $('#example-result').textContent = text.result;
   $('#example-boundary').textContent = text.boundary;
 }
+
+window.unpromptedExperience = { showResult, showScenario };
+
+$$('[data-step]').forEach(button => button.addEventListener('click', () => {
+  showResult(button.dataset.step);
+}));
+
 $$('[data-scenario]').forEach(button => button.addEventListener('click', () => {
   showScenario(button.dataset.scenario);
   window.ScrollTrigger?.refresh();
@@ -171,12 +140,8 @@ if (window.gsap && window.ScrollToPlugin) {
       if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1');
       focusTarget.focus({ preventScroll: true });
     };
-    if (window.unpromptedExperience.lenis) {
-      window.unpromptedExperience.lenis.scrollTo(target, { offset: -28, duration: .95, onComplete: complete });
-      return;
-    }
     gsap.to(window, {
-      duration: reduced ? 0 : .95,
+      duration: reduced ? 0 : .75,
       scrollTo: { y: target, offsetY: 28, autoKill: true },
       ease: 'power2.inOut', overwrite: 'auto',
       onComplete: complete

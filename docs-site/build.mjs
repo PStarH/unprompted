@@ -288,6 +288,11 @@ function pageShell({ lang, page, rendered, prev, next, markdown = '' }) {
   <meta property="og:description" content="${escapeHtml(page.description)}">
   <meta property="og:url" content="${canonical}">
   <meta property="og:type" content="article">
+  <meta property="og:image" content="https://pstarh.github.io/unprompted/assets/og-image-${lang === 'zh' ? 'zh' : 'en'}.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://pstarh.github.io/unprompted/assets/og-image-${lang === 'zh' ? 'zh' : 'en'}.png">
   <link rel="icon" href="${asset('assets/favicon.svg')}" type="image/svg+xml">
   <link rel="sitemap" type="application/xml" title="Sitemap" href="${asset('sitemap.xml')}">
   <link rel="stylesheet" href="${asset('assets/site.css')}">
@@ -386,7 +391,7 @@ fs.mkdirSync(path.join(outRoot, 'assets'), { recursive: true });
 for (const file of ['site.css', 'site.js']) {
   fs.copyFileSync(path.join(here, 'assets', file), path.join(outRoot, 'assets', file));
 }
-for (const file of ['logo.svg', 'favicon.svg', 'ui-work.png', 'ui-task.png']) {
+for (const file of ['logo.svg', 'favicon.svg', 'ui-work.png', 'ui-task.png', 'ui-work-zh-CN.png', 'ui-task-zh-CN.png']) {
   const fromWebsite = path.join(repoRoot, 'website', 'assets', file);
   const fromDocs = path.join(outRoot, 'assets', file);
   if (!fs.existsSync(fromDocs)) {
