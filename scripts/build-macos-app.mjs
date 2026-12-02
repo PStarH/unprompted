@@ -192,7 +192,11 @@ if [ -z "$PORT" ]; then
 fi
 mkdir -p "$DATA" || exit 1
 chmod 700 "$DATA" 2>/dev/null || true
-export PORT UNPROMPTED_DESKTOP_APP=1 UNPROMPTED_CONFIG_DIR="$DATA"
+if [ -z "${'${UNPROMPTED_BOOTSTRAP_TOKEN:-}'}" ]; then
+  UNPROMPTED_BOOTSTRAP_TOKEN="$(cd "$APP" && "$NODE" --input-type=module -e 'import { createBootstrapToken } from "./src/local-session.js"; process.stdout.write(createBootstrapToken());')" || exit 1
+fi
+export PORT UNPROMPTED_DESKTOP_APP=1 UNPROMPTED_CONFIG_DIR="$DATA" UNPROMPTED_BOOTSTRAP_TOKEN
+BOOTSTRAP_URL="$("$NODE" --input-type=module -e 'console.log(`http://127.0.0.1:${process.env.PORT}/?bootstrap=${encodeURIComponent(process.env.UNPROMPTED_BOOTSTRAP_TOKEN)}`)')" || exit 1
 LOG="$DATA/server.log"
 opened=0
 server_pid=""
@@ -207,7 +211,7 @@ while true; do
       if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
       health="$(/usr/bin/curl -fsS --max-time 1 "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
       if "$NODE" -e 'try{const health=JSON.parse(process.argv[1]);process.exit(health.ok===true&&health.processId===Number(process.argv[2])?0:1);}catch{process.exit(1);}' "$health" "$server_pid"; then
-        if [ "${'${UNPROMPTED_NO_OPEN:-0}'}" != 1 ]; then /usr/bin/open "http://127.0.0.1:$PORT/" >/dev/null 2>&1 || true; fi
+        if [ "${'${UNPROMPTED_NO_OPEN:-0}'}" != 1 ]; then /usr/bin/open "$BOOTSTRAP_URL" >/dev/null 2>&1 || true; fi
         opened=1
         break
       fi

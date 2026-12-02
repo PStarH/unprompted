@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createBootstrapToken } from '../src/local-session.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appPath = path.resolve(process.argv[2] || path.join(ROOT, 'outputs', 'Unprompted.app'));
@@ -85,6 +86,7 @@ assert.equal(manifest.applicationNoticeSha256, sha256(applicationNoticePath), 'a
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-app-smoke-'));
 let port;
 const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GOOGLE_|UNPROMPTED_)/i.test(key)));
+const bootstrapToken = createBootstrapToken();
 const child = spawn(path.join(contents, 'MacOS', 'Unprompted'), [], {
   cwd: appRoot,
   env: {
@@ -94,7 +96,8 @@ const child = spawn(path.join(contents, 'MacOS', 'Unprompted'), [], {
     UNPROMPTED_CONFIG_DIR: path.join(tempDir, 'config'),
     UNPROMPTED_STATE_FILE: path.join(tempDir, 'state.json'),
     UNPROMPTED_FORCE_SIMULATION: 'true',
-    UNPROMPTED_ATTENTION_SWEEP_MS: '3600000'
+    UNPROMPTED_ATTENTION_SWEEP_MS: '3600000',
+    UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken
   },
   stdio: ['ignore', 'pipe', 'pipe']
 });
@@ -121,15 +124,17 @@ try {
   assert.equal(health.mode, 'simulation');
   assert.equal(health.eventSource, 'simulated');
   assert.equal(health.shadow, false, 'first-run local simulation must allow its simulated approval');
-  const pageResponse = await fetch(`http://127.0.0.1:${port}/`);
+  const bootstrapResponse = await fetch(`http://127.0.0.1:${port}/?bootstrap=${encodeURIComponent(bootstrapToken)}`, { redirect: 'manual' });
+  assert.equal(bootstrapResponse.status, 303);
+  const cookies = bootstrapResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]);
+  const cookie = cookies.join('; '), csrf = cookies.find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
+  assert.ok(cookies.some(value => value.startsWith('unprompted_session=')) && csrf);
+  const pageResponse = await fetch(`http://127.0.0.1:${port}/`, { headers: { cookie }, redirect: 'manual' });
   assert.equal(pageResponse.status, 200);
   const page = await pageResponse.text();
   assert.match(page, /setupContent/);
   assert.match(page, /sharedDependencySection/);
   assert.match(page, /followUpContent/);
-  const cookies = pageResponse.headers.getSetCookie().map(value => value.split(';', 1)[0]);
-  const cookie = cookies.join('; '), csrf = cookies.find(value => value.startsWith('unprompted_csrf='))?.slice('unprompted_csrf='.length);
-  assert.ok(cookies.some(value => value.startsWith('unprompted_session=')) && csrf);
   const apiFetch = (route, options = {}) => {
     const mutate = !['GET', 'HEAD', 'OPTIONS'].includes(String(options.method || 'GET').toUpperCase());
     return fetch(`http://127.0.0.1:${port}${route}`, { ...options, headers: { ...options.headers, cookie, ...(mutate ? { 'x-unprompted-csrf': csrf } : {}) } });
