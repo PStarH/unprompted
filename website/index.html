@@ -3,9 +3,9 @@
   <meta name="google-site-verification" content="15dKEvtir4UgUqqH1RH10bNHhSiSsKdoBO2PJFoiXWg" />
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f7f2">
-  <meta name="description" content="No prompts to write, no workflows to wire. Connect one tool you already use—Unprompted stays quiet in the background and only shows up when a finished draft needs your call.">
+  <meta name="description" content="No prompts to write, no workflows to wire. Unprompted notices current context and only appears when a finished draft needs your call. This preview does not have connectors or OAuth live; the walkthrough is a local simulation.">
   <meta property="og:title" content="Unprompted · Keep your attention. Skip the setup.">
-  <meta property="og:description" content="No prompts to write, no workflows to wire. Connect one tool you already use—Unprompted stays quiet in the background and only shows up when a finished draft needs your call.">
+  <meta property="og:description" content="No prompts to write, no workflows to wire. Unprompted notices current context and only appears when a finished draft needs your call. This preview does not have connectors or OAuth live; the walkthrough is a local simulation.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://pstarh.github.io/unprompted/">
   <meta property="og:image" content="https://pstarh.github.io/unprompted/assets/og-image-en.png">
@@ -14,7 +14,7 @@
   <meta property="og:image:alt" content="Unprompted · Keep your attention. Skip the setup.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Unprompted · Keep your attention. Skip the setup.">
-  <meta name="twitter:description" content="No prompts to write, no workflows to wire. Connect one tool you already use—Unprompted stays quiet in the background and only shows up when a finished draft needs your call.">
+  <meta name="twitter:description" content="No prompts to write, no workflows to wire. Unprompted notices current context and only appears when a finished draft needs your call. This preview does not have connectors or OAuth live; the walkthrough is a local simulation.">
   <meta name="twitter:image" content="https://pstarh.github.io/unprompted/assets/og-image-en.png">
   <link rel="canonical" href="https://pstarh.github.io/unprompted/">
   <title>Unprompted · Keep your attention. Skip the setup.</title>
@@ -43,15 +43,16 @@
       <a href="#start" data-copy="cta.start">Start in two minutes</a>
       
     </nav>
-    <a class="github-button" href="https://github.com/PStarH/unprompted" aria-label="Unprompted on GitHub"><img src="assets/icons/github.svg" width="19" height="19" alt=""><span class="github-label">GitHub</span><span class="github-star-count" hidden><span aria-hidden="true">★</span> <strong id="github-stars">0</strong></span></a>
+    <a class="github-button" href="https://github.com/PStarH/unprompted" aria-label="Unprompted on GitHub"><img src="assets/icons/github.svg" width="19" height="19" alt=""><span class="github-label">GitHub</span><span class="github-star-count" hidden><span aria-hidden="true">★</span> <strong id="github-stars"></strong></span></a>
   </header>
 
   <main id="main" class="page-frame">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow" data-copy="hero.eyebrow"><span class="status-dot" aria-hidden="true"></span>Open-source preview · v0.5.1</p>
+        <p class="eyebrow" data-copy="hero.eyebrow"><span class="status-dot" aria-hidden="true"></span>Open-source preview · unsigned macOS</p>
         <h1 id="hero-title" data-copy="hero.title">Keep your attention.<br>Skip the setup<span class="green">.</span></h1>
-        <p class="hero-description" data-copy="hero.description">No prompts, no workflow builder. Connect one tool—Unprompted filters the noise and only appears when a finished draft needs your call.</p>
+        <p class="hero-description" data-copy="hero.description">No prompts, no workflow builder. Unprompted notices current context and only appears when a finished draft needs your call.</p>
+        <p class="hero-caveat" data-copy="hero.caveat">This preview does not have connectors or OAuth live. The walkthrough is a local simulation.</p>
         <div class="hero-actions"><a class="button" href="#start" data-copy="cta.start">Start in two minutes</a><a class="text-link" href="#how-it-works" data-copy="hero.see">See how it works</a></div>
       </div>
       <div class="hero-world" aria-hidden="true">
@@ -67,10 +68,10 @@
 
 
     <section class="connections section" id="connections" aria-labelledby="connections-title">
-      <div class="section-heading"><h2 id="connections-title" data-copy="connections.title">Start with one source.</h2><p data-copy="connections.description">No migration. Connect one inbox, repo, local folder, or macOS Mail and Notes.</p></div>
+      <div class="section-heading"><h2 id="connections-title" data-copy="connections.title">Designed to start with one source.</h2><p data-copy="connections.description">No migration. The product is meant to connect one inbox, repo, local folder, or macOS Mail and Notes—those connections are not live in this preview.</p></div>
       <div class="connector-field">
         <svg class="connector-web" aria-hidden="true"><g class="connector-foundation"></g><g class="cross-threads"></g><g class="connector-knots"></g></svg>
-        <p class="weave-caption" data-copy="connections.weave">Read-only by default.</p>
+        <p class="weave-caption" data-copy="connections.weave">Shown as product direction. Connectors are not live in this preview.</p>
         <div class="connector-grid" role="group" aria-label="Explore connections">
           <button class="connector" data-connector="gmail" aria-pressed="true"><img src="assets/icons/gmail.svg" alt="" width="31" height="31"><span>Gmail</span></button>
           <button class="connector" data-connector="drive" aria-pressed="false"><img src="assets/icons/drive.svg" alt="" width="31" height="31"><span>Google Drive</span></button>
@@ -81,8 +82,8 @@
         </div>
         <span class="connection-anchor" data-waypoint="connections"></span>
       </div>
-      <div class="connection-detail"><p id="connector-description" aria-live="polite">Email requests, with the surrounding conversation.</p><a class="text-link" href="docs/connectors/" data-doc-href="docs/connectors/" data-copy="connections.all">All connectors & MCP</a></div>
-      <p class="oauth-disclosure"><span data-copy="hero.google">Runs locally with your own OAuth client. Authorized Gmail, Drive, and optional Calendar context goes only to the model you configure.</span> <a href="privacy.html" data-copy="hero.privacy">Privacy</a>.</p>
+      <div class="connection-detail"><p id="connector-description" aria-live="polite">Email requests, with the surrounding conversation.</p><a class="text-link" href="docs/connectors/" data-doc-href="docs/connectors/" data-copy="connections.all">Connector & MCP docs (not live in this preview)</a></div>
+      <p class="oauth-disclosure"><span data-copy="hero.google">Connectors and OAuth are not live in this preview. When they ship, the app is meant to run locally with your own OAuth client; authorized context would go only to the model you configure.</span> <a href="privacy.html" data-copy="hero.privacy">Privacy</a>.</p>
     </section>
 
     <section class="loom section" id="behind-the-result" aria-labelledby="loom-title">
@@ -140,15 +141,15 @@ Please confirm the remaining dependency by Thursday at 16:00.</textarea></label>
     </section>
 
     <section class="start section" id="start" aria-labelledby="start-title">
-      <div class="start-copy"><h2 id="start-title" data-copy="start.title">Two minutes to first run.</h2><p data-copy="start.description">No Docker, no signup. Clone, npm start, connect one source.</p><div class="start-links"><a class="button" href="docs/quickstart/" data-doc-href="docs/quickstart/" data-copy="start.cta">Quickstart docs</a><a class="text-link" href="https://github.com/PStarH/unprompted/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22" data-copy="start.source">Good first issues</a></div></div>
+      <div class="start-copy"><h2 id="start-title" data-copy="start.title">Two minutes to first run.</h2><p data-copy="start.description">No Docker, no signup. Clone, npm start, and explore this unsigned preview. Connecting a source is not live yet.</p><div class="start-links"><a class="button" href="docs/quickstart/" data-doc-href="docs/quickstart/" data-copy="start.cta">Quickstart docs</a><a class="text-link" href="https://github.com/PStarH/unprompted/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22" data-copy="start.source">Good first issues</a></div></div>
       <div class="start-terminal"><div class="terminal-title"><span data-copy="start.run">Run locally</span><button id="copy-command" aria-label="Copy installation and startup commands" data-copy="start.copy">Copy</button></div><pre><code id="install-command">git clone https://github.com/PStarH/unprompted.git
 cd unprompted
 npm ci --include=optional
-npm start</code></pre><p class="terminal-note" data-copy="start.node">Node.js 20+ (22+ recommended) · Apache-2.0</p><ol class="start-setup"><li data-copy="start.ready">Open the localhost URL after <strong>Ready</strong>.</li><li data-copy="start.model">Connect your model (local models need no key).</li><li data-copy="start.sourceStep">Pick one source to watch.</li></ol><a class="text-link setup-guide" href="docs/quickstart/" data-doc-href="docs/quickstart/" data-copy="start.guide">Setup guide</a><p id="copy-status" class="copy-status" role="status"></p><span class="start-anchor" data-waypoint="start"></span></div>
+npm start</code></pre><p class="terminal-note" data-copy="start.node">Node.js 20+ (22+ recommended) · Apache-2.0</p><ol class="start-setup"><li data-copy="start.ready">Open the localhost URL after <strong>Ready</strong>.</li><li data-copy="start.model">Connect your model (local models need no key).</li><li data-copy="start.sourceStep">Source connections are not live in this preview.</li></ol><a class="text-link setup-guide" href="docs/quickstart/" data-doc-href="docs/quickstart/" data-copy="start.guide">Setup guide</a><p id="copy-status" class="copy-status" role="status"></p><span class="start-anchor" data-waypoint="start"></span></div>
     </section>
   </main>
 
-  <footer class="footer"><div class="footer-top"><a class="wordmark" href="./"><img src="assets/logo.svg" alt="" width="27" height="27">unprompted</a><p data-copy="footer.tagline">Keep your attention. Skip the setup.</p><div><a href="docs/" data-doc-href="docs/" data-copy="footer.docs">Docs</a><a href="https://github.com/PStarH/unprompted" data-copy="footer.github">GitHub</a></div></div><div class="footer-bottom"><span data-copy="footer.license">Apache-2.0</span><div><a href="privacy.html" data-copy="footer.privacy">Privacy</a><a href="terms.html" data-copy="footer.terms">Terms</a><a href="https://github.com/PStarH/unprompted/blob/main/LICENSE" data-copy="footer.licenseLink">License</a></div><button class="motion-toggle" id="motion-toggle" aria-pressed="false">Pause animation</button></div></footer>
+  <footer class="footer"><div class="footer-top"><a class="wordmark" href="./"><img src="assets/logo.svg" alt="" width="27" height="27">unprompted</a><p data-copy="footer.tagline">Keep your attention. Skip the setup.</p><div><a href="docs/" data-doc-href="docs/" data-copy="footer.docs">Docs</a><a href="https://github.com/PStarH/unprompted" data-copy="footer.github">GitHub</a></div></div><div class="footer-bottom"><span data-copy="footer.preview">This site is the unsigned preview. Official main remains v0.5.1.</span><span data-copy="footer.license">Apache-2.0</span><div><a href="privacy.html" data-copy="footer.privacy">Privacy</a><a href="terms.html" data-copy="footer.terms">Terms</a><a href="https://github.com/PStarH/unprompted/blob/main/LICENSE" data-copy="footer.licenseLink">License</a></div><button class="motion-toggle" id="motion-toggle" aria-pressed="false">Pause animation</button></div></footer>
 
   <div class="story-layer" aria-hidden="true"><svg class="story-silk"><path id="rail-track"></path><g id="silk-attachments"></g><path id="journey-thread"></path><path id="hanging-thread"></path><g id="silk-pegs"></g></svg><div id="spider" class="spider"><img src="assets/unprompted-spider.webp" alt="" width="424" height="344"><span class="carried-task">✓<span>Ready for review</span></span></div></div>
   <noscript><style>.story-layer{display:none}.hero-world:after{content:"";position:absolute;inset:100px 20% auto;width:220px;height:180px;background:url(assets/unprompted-spider.webp) center/contain no-repeat}.menu-toggle{display:none}@media(max-width:767px){.header{height:auto;min-height:70px;flex-wrap:wrap;padding-top:18px}.header nav{display:flex;position:static;order:3;width:100%;padding:0 0 18px;border:0;gap:20px;font-size:11px}.header-cta{margin-left:auto}}</style></noscript>

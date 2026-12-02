@@ -46,3 +46,24 @@ test('self-hosted animation distributions preserve their license notices', () =>
     assert.ok(js.length > (file === 'ScrollToPlugin.min.js' ? 3000 : 10000), `Incomplete vendor download: ${file}`);
   }
 });
+
+test('preview landing copy stays honest about version, connectors, and zero stars', () => {
+  const html = readFileSync(resolve(root, 'index.html'), 'utf8');
+  const copy = readFileSync(resolve(root, 'copy.js'), 'utf8');
+  const css = readFileSync(resolve(root, 'styles.css'), 'utf8');
+  const i18n = readFileSync(resolve(root, 'i18n.js'), 'utf8');
+  assert.equal((html + copy).includes('preview · v0.5.1'), false);
+  assert.equal((html + copy).includes('开源预览 · v0.5.1'), false);
+  assert.match(copy, /Open-source preview · unsigned macOS/);
+  assert.match(copy, /开源预览 · 未签名 macOS/);
+  assert.match(html + copy, /This preview does not have connectors or OAuth live/);
+  assert.match(copy, /本次预览尚未上线连接器或 OAuth/);
+  assert.equal(copy.includes('Connect one tool'), false);
+  assert.equal(html.includes('Connect one tool'), false);
+  assert.match(html, /class="github-star-count" hidden/);
+  assert.doesNotMatch(html, /id="github-stars">0</);
+  assert.match(css, /\.github-star-count:not\(\[hidden\]\)/);
+  assert.match(css, /\.github-star-count\[hidden\]\{display:none\}/);
+  assert.match(i18n, /stars > 0/);
+  assert.match(i18n, /countWrap\.hidden = true/);
+});
