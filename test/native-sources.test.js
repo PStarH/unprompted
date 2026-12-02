@@ -45,6 +45,44 @@ test('selected folders read real text incrementally and reject hidden, symlink, 
   assert.ok(third.events.some(event => event.type === 'task.observed' && event.payload.state === 'unavailable'));
 });
 
+test('a missing selected folder remains observable as partial evidence', async t => {
+  const dir = directory(t), missing = path.join(dir, 'removed-folder');
+  const connector = new LocalFilesConnector({ scopeId, roots: [{ id: 'root-one', path: missing, label: 'Removed folder' }] });
+  const result = await connector.pull({ cursor: null });
+  assert.equal(connector.live, true);
+  assert.equal(result.partial, true);
+  assert.equal(result.events.length, 0);
+  assert.match(result.errors[0].message, /could not be completely observed/);
+});
+
+test('a selected root replaced by a regular file is observed as unavailable', async t => {
+  const dir = directory(t), selected = path.join(dir, 'selected');
+  fs.mkdirSync(selected); fs.writeFileSync(path.join(selected, 'work.md'), '- [ ] Follow the quote');
+  const connector = new LocalFilesConnector({ scopeId, roots: [{ id: 'root-one', path: selected }] });
+  const first = await connector.pull({ cursor: null });
+  assert.equal(first.events.filter(event => event.type === 'document.modified').length, 1);
+  fs.rmSync(selected, { recursive: true, force: true }); fs.writeFileSync(selected, 'not a folder');
+  const second = await connector.pull({ cursor: first.cursor });
+  assert.equal(second.partial, true);
+  assert.match(second.errors[0].message, /could not be completely observed/);
+  assert.ok(second.events.some(event => event.type === 'document.unavailable'));
+  assert.ok(second.events.some(event => event.type === 'task.observed' && event.payload.state === 'unavailable'));
+});
+
+test('a selected root replaced by a symlink stays outside the connector scope', async t => {
+  const dir = directory(t), selected = path.join(dir, 'selected'), outside = path.join(dir, 'outside');
+  fs.mkdirSync(selected); fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(selected, 'work.md'), 'PUBLIC_SELECTED');
+  fs.writeFileSync(path.join(outside, 'secret.md'), 'PRIVATE_REPLACEMENT');
+  const connector = new LocalFilesConnector({ scopeId, roots: [{ id: 'root-one', path: selected }] });
+  const first = await connector.pull({ cursor: null });
+  fs.rmSync(selected, { recursive: true, force: true }); fs.symlinkSync(outside, selected);
+  const second = await connector.pull({ cursor: first.cursor });
+  assert.equal(second.partial, true);
+  assert.doesNotMatch(JSON.stringify(second), /PRIVATE_REPLACEMENT/);
+  assert.ok(second.events.some(event => event.type === 'document.unavailable'));
+});
+
 test('overlapping folder selections cover each file once and preserve an existing parent grant', t => {
   const dir = directory(t), child = path.join(dir, 'child'); fs.mkdirSync(child);
   const narrow = mergeLocalRoots([], [child], () => 'child-id');

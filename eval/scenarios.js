@@ -14,6 +14,10 @@ import { emailEvent, documentEvent, recordEvent } from './harness.js';
 
 const T0 = '2026-10-16T09:00:00.000Z';
 const at = minutes => new Date(Date.parse(T0) + minutes * 60000).toISOString();
+// A date that must stay far from the evaluation clock cannot be hard-coded:
+// a fixed "future" date quietly becomes tomorrow, and the deadline notice then
+// suppresses the behavior a fixture is meant to measure. Keep the offset.
+const daysFromNow = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 
 export const SCENARIOS = [
   // 1 -------------------------------------------------------------------
@@ -409,7 +413,7 @@ export const SCENARIOS = [
     why: 'The document states two different incident counts for the same claim. Neither may be chosen: the criterion must be contradictory, completion refused, and the conflict raised as a decision.',
     events: [
       emailEvent({ id: 'ce-1', subject: 'Altair service review', at: T0,
-        body: 'Please update the Altair service review with the latest incident statistics and share it by 2026-12-01.' }),
+        body: `Please update the Altair service review with the latest incident statistics and share it by ${daysFromNow(45)}.` }),
       documentEvent({ eventId: 'ce-1', id: 'altair-service-review', title: 'Altair service review', kind: 'report', at: at(10),
         content: '# Altair service review\n\n## Incident statistics\nAs of: 2026-10-12\nIncident count: 7\nMean time to recovery: 29 minutes\nIncident count: 12\n' })
     ],
@@ -435,7 +439,7 @@ export const SCENARIOS = [
             // Far deadline (well outside the 3-day risk window from "today") so this fixture
             // measures the stall path, not deadline pressure. 2026-12-01 was "today" when
             // this preview ran and raised a deadline instead of a stall blocker.
-            body: 'Please update the Cygnet migration report with the newest experiment results and share it by 2027-06-01.' })
+            body: `Please update the Cygnet migration report with the newest experiment results and share it by ${daysFromNow(45)}.` })
         ],
         expect: {
           requestFound: true, complete: false, status: 'waiting_for_information',

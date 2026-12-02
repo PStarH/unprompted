@@ -5,8 +5,8 @@ import { startFixtureServer } from './fixture-server.mjs';
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const output = process.env.UNPROMPTED_BROWSER_OUTPUT || 'outputs/first-run-validation';
 fs.mkdirSync(output, { recursive: true });
-const browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
 const checks = [];
+const browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
 try {
   for (const { locale, desktop } of [{ locale: 'en-US', desktop: false }, { locale: 'zh-CN', desktop: false }, { locale: 'en-US', desktop: true }]) {
     const kind = desktop ? 'desktop' : 'disposable';
@@ -21,12 +21,14 @@ try {
       if (!request.url().startsWith(fixture.base) && !request.url().startsWith('data:')) remote.push(request.url());
     });
     try {
+      const bootstrap = await page.request.get(fixture.bootstrapUrl, { maxRedirects: 0 });
+      assert.equal(bootstrap.status(), 303);
       const before = await (await page.request.get(fixture.base + '/api/state')).json();
       assert.equal(before.events.length, 0);
       // First load can lose the server too. A clear, localized retry must lead
       // back into the same real story without a full page refresh.
       await page.route('**/api/**', route => route.abort('failed'));
-      await page.goto(fixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
+      await page.goto(fixture.base, { waitUntil: 'domcontentloaded' });
       await page.locator('#agentStatus [data-sync-state]').waitFor();
       assert.match(await page.locator('#agentStatus').innerText(), locale === 'zh-CN' ? /暂时无法连接工作空间/ : /Can't connect to the workspace yet/);
       await page.unroute('**/api/**');
@@ -34,10 +36,8 @@ try {
       await page.waitForFunction(() => ['watching', 'checking'].includes(document.querySelector('#demoJourney')?.dataset.phase));
       assert.equal(await page.locator('#languageSelect').inputValue(), locale === 'zh-CN' ? 'zh-CN' : 'en');
       await page.screenshot({ path: `${output}/start-${label}.png`, fullPage: true, animations: 'disabled' });
-      await page.waitForFunction(() => document.querySelector('#demoJourney')?.dataset.phase === 'checking');
-      const checkingReadout = page.locator('#demoJourney [data-demo-readout]');
+      const checkingReadout = page.locator('#demoJourney .demo-readout[data-demo-readout-state="checking"]');
       await checkingReadout.waitFor();
-      assert.equal(await checkingReadout.getAttribute('data-demo-readout-state'), 'checking');
       assert.equal(await page.locator('#demoJourney [data-demo-next-confirmation]').count(), 0);
       assert.equal(await page.locator('#demoJourney form, #demoJourney input, #demoJourney select').count(), 0);
       assert.match(await page.locator('#demoJourney [data-demo-privacy]').innerText(), locale === 'zh-CN' ? /本地模拟数据/ : /Local simulation data/);
@@ -45,7 +45,7 @@ try {
       assert.equal(posts.length, 0, 'The environment must advance without a task prompt or analysis button.');
       assert.equal((await (await page.request.get(fixture.base + '/api/state')).json()).outbox.length, 0);
       await page.waitForFunction(() => document.querySelector('#demoJourney')?.dataset.phase === 'ready', null, { timeout: 25_000 });
-      assert.equal(await page.locator('#demoJourney [data-demo-readout]').getAttribute('data-demo-readout-state'), 'ready');
+      assert.equal(await page.locator('#demoJourney .demo-readout').getAttribute('data-demo-readout-state'), 'ready');
       assert.equal(await page.locator('#demoJourney [data-demo-metric="freshness"]').getAttribute('data-status'), 'verified');
       assert.match(await page.locator('#demoJourney [data-demo-metric="evidence"]').innerText(), locale === 'zh-CN' ? /\d+\/\d+/ : /\d+ of \d+ requirements found/);
       assert.match(await page.locator('#demoJourney [data-demo-metric="confidence"]').innerText(), /\d+%/);

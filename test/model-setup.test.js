@@ -26,12 +26,13 @@ test('each supported protocol is stored and called on its own path', async () =>
     assert.equal(settings.protocol, protocol);
     assert.equal(settings.baseUrl, 'https://provider.example/v1');
     const checked = await validateModelSettings(settings, { fetchImpl: async (requestUrl, options) => {
-      requests.push({ requestUrl, headers: options.headers });
+      requests.push({ requestUrl, options, headers: options.headers });
       if (protocol === 'responses') return { ok: true, json: async () => ({ status: 'completed', output_text: JSON.stringify(reading) }) };
       if (protocol === 'messages') return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(reading) }] }) };
       return response(reading);
     } });
     assert.equal(requests[0].requestUrl, url);
+    assert.equal(requests[0].options.redirect, 'error');
     assert.equal(requests[0].headers[header], value);
     assert.equal(checked.reasoner.protocol, protocol);
   }

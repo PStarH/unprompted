@@ -7,8 +7,9 @@ export function bindModelFetchBoundary(wrapper, dispatch) {
   return wrapper;
 }
 export function invokeModelFetch(fetchImpl, url, init, onProviderFetch = null) {
+  const requestInit = { ...init, redirect: 'error' };
   const native = nativeFetchBoundaries.get(fetchImpl);
-  if (native) return native(url, init, onProviderFetch);
+  if (native) return native(url, requestInit, onProviderFetch);
   onProviderFetch?.();
-  return fetchImpl(url, init);
+  return fetchImpl(url, requestInit);
 }

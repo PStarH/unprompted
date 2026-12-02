@@ -265,26 +265,52 @@ try {
   assert.equal(fixture.calls.some(call => /\/(?:send|comments)$/.test(call.path)), false);
   record('disconnecting-one-source-retains-the-other-and-no-provider-write-is-issued');
   fs.writeFileSync(path.join(localFolder, 'work.md'), '- [ ] Follow supplier delivery\nSelected local source text');
-  const selected = await page.request.post(fixture.base + '/api/setup/local-sources/local_files/select', { data: { path: localFolder } });
-  assert.equal(selected.status(), 200);
-  await page.locator('[data-view="home"]').click();
-  const localTask = page.locator('#taskContent [data-task-card^="observed:"]'); await localTask.waitFor();
-  assert.match(await localTask.innerText(), /Follow supplier delivery/); assert.equal(await localTask.locator('[data-action="approve"]').count(), 0);
-  await localTask.locator('[data-select-task]').click();
-  const localUrl = await page.locator('#taskContent .ws-inspector .task-action a').getAttribute('href');
-  assert.match(await (await page.request.get(localUrl)).text(), /Selected local source text/);
-  record('selected-local-folder-produces-real-source-task-without-email-actions');
-  await page.locator('#taskContent .ws-inspector').getByRole('button', { name: 'Stop following', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#taskContent .ws-inspector .ws-state')?.dataset.state === 'closed');
-  await page.locator('#taskContent [data-close-inspector]').click();
-  await page.waitForFunction(() => document.querySelector('#taskContent [data-task-card^="observed:"]')?.dataset.state === 'closed');
-  record('native-card-stop-without-navigation');
-  await page.locator('[data-view="sources"]').click();
-  await sources.locator('[data-inspect-connection="local_files"]').click();
-  await sources.locator('[data-connection-card="local_files"] [data-native-operation="remove-scope"]').click();
-  await page.waitForFunction(() => !document.querySelector('#connectorContent [data-connection-card="local_files"] [data-native-operation="forget"]'));
-  assert.equal((await page.request.get(localUrl)).status(), 404);
-  record('removing-local-scope-revokes-current-document-access');
+  const linuxFixture = await startConnectedFixture({ platform: 'linux' });
+  const linuxContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
+  const linuxPage = await linuxContext.newPage();
+  try {
+    await linuxPage.goto(linuxFixture.bootstrapUrl, { waitUntil: 'domcontentloaded' });
+    const selected = await linuxPage.evaluate(async path => {
+      const csrf = document.cookie.split(';').map(item => item.trim().split('='))
+        .find(([name]) => name === 'unprompted_csrf')?.[1];
+      const response = await fetch('/api/setup/local-sources/local_files/select-path', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-unprompted-csrf': decodeURIComponent(csrf || '') },
+        body: JSON.stringify({ path })
+      });
+      return { status: response.status, body: await response.text() };
+    }, localFolder);
+    assert.equal(selected.status, 200, selected.body);
+    const localSync = await linuxPage.evaluate(async () => {
+      const csrf = document.cookie.split(';').map(item => item.trim().split('='))
+        .find(([name]) => name === 'unprompted_csrf')?.[1];
+      const response = await fetch('/api/connectors/sync', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-unprompted-csrf': decodeURIComponent(csrf || '') }, body: '{}'
+      });
+      return { status: response.status, body: await response.text() };
+    });
+    assert.equal(localSync.status, 200, localSync.body);
+    await linuxPage.locator('[data-view="home"]').click();
+    const localTask = linuxPage.locator('#taskContent [data-task-card^="observed:"]'); await localTask.waitFor();
+    assert.match(await localTask.innerText(), /Follow supplier delivery/); assert.equal(await localTask.locator('[data-action="approve"]').count(), 0);
+    await localTask.locator('[data-select-task]').click();
+    const localUrl = await linuxPage.locator('#taskContent .ws-inspector .task-action a').getAttribute('href');
+    assert.match(await (await linuxPage.request.get(localUrl)).text(), /Selected local source text/);
+    record('selected-local-folder-produces-real-source-task-without-email-actions');
+    await linuxPage.locator('#taskContent .ws-inspector').getByRole('button', { name: 'Stop following', exact: true }).click();
+    await linuxPage.waitForFunction(() => document.querySelector('#taskContent .ws-inspector .ws-state')?.dataset.state === 'closed');
+    await linuxPage.locator('#taskContent [data-close-inspector]').click();
+    await linuxPage.waitForFunction(() => document.querySelector('#taskContent [data-task-card^="observed:"]')?.dataset.state === 'closed');
+    record('native-card-stop-without-navigation');
+    await linuxPage.locator('[data-view="sources"]').click();
+    await linuxPage.locator('#connectorContent [data-inspect-connection="local_files"]').click();
+    await linuxPage.locator('[data-connection-card="local_files"] [data-native-operation="remove-scope"]:visible').first().click();
+    await linuxPage.waitForFunction(() => !document.querySelector('#connectorContent [data-connection-card="local_files"] [data-native-operation="forget"]'));
+    assert.equal((await linuxPage.request.get(localUrl)).status(), 404);
+    record('removing-local-scope-revokes-current-document-access');
+  } finally {
+    await linuxContext.close();
+    await linuxFixture.close();
+  }
   await sources.locator('[data-inspect-connection="todoist"]').click();
   const todoistForm = sources.locator('[data-connection-form="todoist"]');
   await todoistForm.locator('[name="token"]').fill('personal_fixture_token');

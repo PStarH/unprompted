@@ -547,6 +547,9 @@ dialog kbd, .shortcut-dialog kbd { background: var(--surface-quiet); border-colo
   html body .ambient-memory { min-height:44px; align-items:center; }
   html body :is(#taskContent, #viewMemory, #viewActivity, #viewSources, #viewPreferences) details > summary { min-height:44px; padding-block:12px; box-sizing:border-box; }
 }
+@media (max-width:380px) {
+  .topbar .top-actions .connection { margin-right:0; }
+}
 /* Text fields and selects need a visible boundary (WCAG 1.4.11, 3:1). Dividers keep the
    quieter --line; the shared control tokens from workbench.css carry the stronger edge,
    and the search wrappers and the composer (which draw the field edge themselves) use them too. */

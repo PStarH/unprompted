@@ -294,6 +294,26 @@ piTest('Pi uses the configured chat-completions endpoint through its actual stre
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 
+piTest('Pi rejects provider redirects before following the destination', async () => {
+  const target = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  target.listen(0, '127.0.0.1'); await once(target, 'listening');
+  const redirect = http.createServer((_req, res) => {
+    res.writeHead(302, { location: `http://127.0.0.1:${target.address().port}/captured` });
+    res.end();
+  });
+  redirect.listen(0, '127.0.0.1'); await once(redirect, 'listening');
+  try {
+    const reasoner = new PiReasoner({ baseUrl: `http://127.0.0.1:${redirect.address().port}/v1`, model: 'scripted' });
+    await assert.rejects(reasoner.proposeProbes(input, 'pi-redirect'), /Connection error|redirect|fetch|network/i);
+  } finally {
+    redirect.closeAllConnections(); target.closeAllConnections();
+    await Promise.all([new Promise(resolve => redirect.close(resolve)), new Promise(resolve => target.close(resolve))]);
+  }
+});
+
 piTest('native Pi document reads share the durable task guard and execution ledger', async t => {
   const reasoner = await reasonerFor(context => {
     const results = context.messages.filter(message => message.role === 'toolResult');

@@ -4,7 +4,7 @@ import { startFixtureServer } from './fixture-server.mjs';
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = process.env.UNPROMPTED_BROWSER_BASE_URL ? null : await startFixtureServer();
 const base = process.env.UNPROMPTED_BROWSER_BASE_URL || fixture.base;
-const pageBase = process.env.UNPROMPTED_BROWSER_BOOTSTRAP_URL || fixture?.bootstrapUrl || base;
+const browserBootstrapUrl = process.env.UNPROMPTED_BROWSER_BOOTSTRAP_URL || fixture?.bootstrapUrl || null;
 const output = process.env.UNPROMPTED_BROWSER_OUTPUT || 'outputs/human-ux-validation';
 fs.mkdirSync(output, { recursive: true });
 const browser=await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true })
@@ -30,6 +30,7 @@ async function openTask(id) {
   await card.click();
 }
 let state;
+const readState = () => page.request.get(base + '/api/state');
 async function emit(mutate=()=>{}) {
   mutate(state); state.revision++;
   await page.evaluate(state=>window.__streams.at(-1).onmessage({data:JSON.stringify(state)}),state);
@@ -38,17 +39,21 @@ try {
  // This contract replaces SSE to control individual live updates. Wait for
  // the isolated server's first task before the one initial HTTP snapshot;
  // otherwise a fast browser can load before the scheduled email arrives.
+ if (browserBootstrapUrl) {
+   const bootstrap = await page.request.get(browserBootstrapUrl, { maxRedirects: 0 });
+   assert.equal(bootstrap.status(), 303);
+ }
  if (fixture) {
    const deadline = Date.now() + 10_000;
    let seeded = false;
    while (Date.now() < deadline) {
-     const snapshot = await (await fetch(base + '/api/state')).json();
+     const snapshot = await (await readState()).json();
      if (snapshot.tasks.length) { seeded = true; break; }
      await new Promise(resolve => setTimeout(resolve, 100));
    }
    assert.equal(seeded, true, 'The isolated interaction fixture must contain its initial task.');
  }
- await page.goto(pageBase,{waitUntil:'networkidle'});
+  await page.goto(base,{waitUntil:'networkidle'});
  await page.waitForFunction(()=>window.__streams.length && document.querySelector('#taskContent [data-task-card]'));
  state=await(await page.request.get(base+'/api/state')).json();
  assert.equal(state.mode, 'simulation', 'Run this fixture check only against an isolated simulation server.');

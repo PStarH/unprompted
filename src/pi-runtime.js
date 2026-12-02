@@ -173,7 +173,8 @@ export class PiRuntime {
                 run.calls++; onCall(); run.phase = 'reasoning';
                 const upstream = await (this.streamFn || sdk.stream)(selectedModel, context, {
                   ...options, signal, apiKey: apiKey || 'unprompted-local',
-                  timeoutMs: Math.min(timeoutMs, 20000), maxRetries: 0, maxTokens: 2048
+                  timeoutMs: Math.min(timeoutMs, 20000), maxRetries: 0, maxTokens: 2048,
+                  fetch: (input, requestOptions = {}) => globalThis.fetch(input, { ...requestOptions, redirect: 'error' })
                 });
                 for await (const event of upstream) {
                   controller.signal.throwIfAborted();

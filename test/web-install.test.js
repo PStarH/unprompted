@@ -8,7 +8,7 @@ import { fixtureFetch } from './browser/fixture-server.mjs';
 import { LocalSetupStore } from '../src/setup.js';
 
 test('web installation reads a selected folder, restores it after restart and disconnects without deleting originals', { timeout: 30000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-web-install-'));
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-web-install-')));
   const selected = path.join(directory, 'Selected work');
   fs.mkdirSync(selected);
   const original = path.join(selected, 'work.md');
