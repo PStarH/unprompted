@@ -1607,13 +1607,21 @@ function renderDashboard() {
     sidebarMode.hidden = !mode || mode === copy('本地工作区');
     sidebarMode.textContent = mode;
   }
+  const decisionTasks = active.filter(needsTaskDecision);
+  const pendingCount = decisionTasks.length + notices.length;
+  const badge = byId('workDecisionCount');
+  badge.hidden = pendingCount === 0;
+  badge.textContent = pendingCount > 99 ? '99+' : String(pendingCount || '');
+  const decisionStatus = byId('workDecisionStatus');
+  const decisionLabel = pendingCount ? nativeCopy(`有 ${pendingCount} 项待处理`, `${pendingCount} pending ${pendingCount === 1 ? 'decision' : 'decisions'}`) : '';
+  if (decisionStatus.textContent !== decisionLabel) decisionStatus.textContent = decisionLabel;
   byId('taskTotal').textContent = tasks.length;
-  byId('attentionCount').textContent = active.filter(task => stateGroup(taskState(task, attentionContext())) === 'attention').length;
+  byId('attentionCount').textContent = decisionTasks.length;
   byId('workingCount').textContent = active.filter(task => stateGroup(taskState(task, attentionContext())) === 'working').length;
   byId('waitingCount').textContent = active.filter(task => stateGroup(taskState(task, attentionContext())) === 'waiting').length;
   byId('doneCount').textContent = done.length;
   // One number for the whole system; the zones below carry the breakdown.
-  const filtered = selectedFilter === 'attention' ? active.filter(needsTaskDecision) : selectedFilter === 'done' ? done : selectedFilter === 'working' ? active.filter(task => stateGroup(taskState(task, attentionContext())) === 'working') : selectedFilter === 'waiting' ? active.filter(task => stateGroup(taskState(task, attentionContext())) === 'waiting') : selectedFilter === 'active' ? active : tasks;
+  const filtered = selectedFilter === 'attention' ? decisionTasks : selectedFilter === 'done' ? done : selectedFilter === 'working' ? active.filter(task => stateGroup(taskState(task, attentionContext())) === 'working') : selectedFilter === 'waiting' ? active.filter(task => stateGroup(taskState(task, attentionContext())) === 'waiting') : selectedFilter === 'active' ? active : tasks;
   const visible = filtered.filter(task => matchesTask(task, searchQuery));
   const selectedId = workspaceUI?.selection?.();
   const selectedTask = selectedId ? tasks.find(task => task.id === selectedId) : null;

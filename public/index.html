@@ -13,12 +13,13 @@
 <a class="brand" href="#home" aria-label="Unprompted"><span class="ws-logo" aria-hidden="true" style="padding:0"><svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false"><path d="M18 17v20c0 18 28 18 28 0V28" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><circle cx="46" cy="14" r="5" fill="currentColor"/></svg></span><span class="brand-name">unprompted<span aria-hidden="true">.</span></span><span class="sr-only">Unprompted</span></a>
 <nav class="navigation">
 <span class="nav-group-label" data-copy="工作">工作</span>
-<a href="#home" class="nav-item active" data-view="home" title="工作台" data-copy-title="工作台"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 9h8M8 13h4"/></svg><span data-copy="工作台">工作台</span></a>
+<a href="#home" class="nav-item active" data-view="home" title="工作台" data-copy-title="工作台" aria-describedby="workDecisionStatus"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 9h8M8 13h4"/></svg><span data-copy="工作台">工作台</span><span class="nav-count" id="workDecisionCount" aria-hidden="true" hidden></span></a>
 <a href="#activity" class="nav-item" data-view="activity" title="日志" data-copy-title="日志"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h11M8 12h11M8 17h11"/><path d="M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></svg><span data-copy="日志">日志</span></a>
 <a href="#memory" class="nav-item" data-view="memory" title="记忆" data-copy-title="记忆"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></svg><span data-copy="记忆">记忆</span></a>
 <a href="#sources" class="nav-item" data-view="sources" title="连接" data-copy-title="连接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6m-7 3-2 2a4 4 0 0 0 6 6l2-2m-2-12 2-2a4 4 0 0 1 6 6l-2 2"/></svg><span class="nav-long-label" data-copy="连接">连接</span><span class="nav-short-label" data-copy="来源">来源</span></a>
 <a href="#preferences" class="nav-item nav-settings" data-view="preferences" title="设置" data-copy-title="设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><span data-copy="设置">设置</span></a>
 </nav>
+<span id="workDecisionStatus" class="sr-only" role="status"></span>
 <div class="sidebar-foot">
 <div class="sidebar-presence"><span class="sidebar-dot" id="sidebarDot"></span><div><strong data-copy="本地工作区">本地工作区</strong><small id="sidebarStatus">正在照看</small></div></div>
 <span class="sidebar-mode" id="sidebarMode" hidden></span>
