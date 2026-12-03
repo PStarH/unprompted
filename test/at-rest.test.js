@@ -8,8 +8,8 @@ import { LocalSetupStore } from '../src/setup.js';
 import { McpConfigStore } from '../src/mcp.js';
 import {
   DpapiKeyStore, FileKeyStore, LinuxSecretStore, MacOsKeyStore, MemoryKeyStore,
-  SEAL_PREFIX, createKeyStore, openSetupDocument, openString, sealSetupDocument, sealString,
-  visitSetupSecrets, writeSealedJson
+  SEAL_PREFIX, createKeyStore, openMcpDocument, openSetupDocument, openString,
+  sealMcpDocument, sealSetupDocument, sealString, visitSetupSecrets, writeSealedJson
 } from '../src/at-rest.js';
 
 function directory(t) {
@@ -274,4 +274,55 @@ test('a saved model key is sealed on disk and still returned to the process', t 
   assert.equal(disk.includes('private-fixture-key'), false);
   assert.match(disk, /unprompted-seal:v1:/);
   assert.equal(store.runtimeEnv({}).UNPROMPTED_MODEL_API_KEY, 'private-fixture-key');
+});
+
+test('pending client secrets and Notion broker proofs are sealed and still round-trip', () => {
+  const key = randomBytes(32);
+  const document = {
+    google: { clientId: 'public-client-id', pendingClientSecret: 'pending-google-secret', clientSecret: 'google-secret' },
+    connections: {
+      slack: {
+        pendingClientId: '1234567890.apps',
+        pendingClientSecret: 'pending-slack-secret',
+        broker: { grantId: 'grant-1', refreshCapability: 'cap-1', refreshProof: 'proof-1', issuer: 'https://broker.example' }
+      }
+    }
+  };
+  const sealed = sealSetupDocument(document, key);
+  assert.match(sealed.google.pendingClientSecret, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.connections.slack.pendingClientSecret, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.connections.slack.broker.grantId, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.connections.slack.broker.refreshCapability, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.connections.slack.broker.refreshProof, new RegExp('^' + SEAL_PREFIX));
+  assert.equal(sealed.google.clientId, 'public-client-id');
+  assert.equal(sealed.connections.slack.pendingClientId, '1234567890.apps');
+  assert.equal(sealed.connections.slack.broker.issuer, 'https://broker.example');
+  const opened = openSetupDocument(sealed, key).document;
+  assert.equal(opened.google.pendingClientSecret, 'pending-google-secret');
+  assert.equal(opened.connections.slack.pendingClientSecret, 'pending-slack-secret');
+  assert.equal(opened.connections.slack.broker.refreshProof, 'proof-1');
+  assert.equal(opened.connections.slack.broker.grantId, 'grant-1');
+  assert.equal(opened.connections.slack.broker.refreshCapability, 'cap-1');
+});
+
+test('MCP query-bearing URLs and resource URLs are sealed; path-only URLs stay plaintext', () => {
+  const key = randomBytes(32);
+  const document = {
+    query: {
+      type: 'http',
+      url: 'https://mcp.example/mcp?token=synthetic-query-secret',
+      oauth: { resourceUrl: 'https://mcp.example/resource?token=synthetic-resource-secret', codeVerifier: 'verifier' }
+    },
+    plain: { type: 'http', url: 'https://mcp.example/mcp' }
+  };
+  const sealed = sealMcpDocument(document, key);
+  assert.match(sealed.query.url, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.query.oauth.resourceUrl, new RegExp('^' + SEAL_PREFIX));
+  assert.match(sealed.query.oauth.codeVerifier, new RegExp('^' + SEAL_PREFIX));
+  assert.equal(sealed.plain.url, 'https://mcp.example/mcp');
+  const opened = openMcpDocument(sealed, key).document;
+  assert.equal(opened.query.url, document.query.url);
+  assert.equal(opened.query.oauth.resourceUrl, document.query.oauth.resourceUrl);
+  assert.equal(opened.query.oauth.codeVerifier, 'verifier');
+  assert.equal(opened.plain.url, 'https://mcp.example/mcp');
 });

@@ -10,7 +10,16 @@ import { createKeyStore, openMcpDocument, sealMcpDocument, SecretBoxError, visit
 import { MCP_PRESETS, publicPresetConnection, RUNTIME_HINTS, validatePresetConfig, expandImportedServers, isGitPresetServer, isGitReadTool } from './mcp-presets.js';
 import { registerToolFallback } from './tool-catalog.js';
 
-export { MCP_PRESETS };
+function mcpClientVersion() {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  if (typeof manifest.version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/.test(manifest.version)) {
+    throw new Error('The package manifest must contain a valid semantic version string.');
+  }
+  return manifest.version;
+}
+const MCP_CLIENT_VERSION = mcpClientVersion();
+
+export { MCP_PRESETS, MCP_CLIENT_VERSION };
 
 /** A write-tool update widens access only when it adds a tool or turns a disabled server on. */
 export function mcpWritesWidened(previous, { writeTools, enabled, financialTools } = {}) {
@@ -653,7 +662,7 @@ export class McpManager {
       const sdk = await this.load();
       entry.schemaValidator = sdk.fromJsonSchema;
       if (this.closed || this.connections.get(id) !== entry) throw fail('MCP connection cancelled.');
-      const client = new sdk.Client({ name: 'unprompted', version: '0.3.0' }, { capabilities: {}, listMaxPages: MCP_LIMITS.tools,
+      const client = new sdk.Client({ name: 'unprompted', version: MCP_CLIENT_VERSION }, { capabilities: {}, listMaxPages: MCP_LIMITS.tools,
         listChanged: { tools: { onChanged: (error, tools) => {
           if (this.connections.get(id) !== entry) return;
           if (error || !Array.isArray(tools) || tools.length > MCP_LIMITS.tools || JSON.stringify(tools).length > 1000000) {

@@ -28,7 +28,7 @@ export const SECRET_ACCOUNT = 'default';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const CONNECTION_SECRET_KEYS = Object.freeze(['accessToken', 'refreshToken', 'clientSecret']);
+const CONNECTION_SECRET_KEYS = Object.freeze(['accessToken', 'refreshToken', 'clientSecret', 'pendingClientSecret']);
 const OAUTH_TOKEN_KEYS = Object.freeze(['access_token', 'refresh_token', 'id_token']);
 
 const DPAPI_SCRIPT = `
@@ -136,6 +136,7 @@ export function visitSetupSecrets(document, visit) {
   if (document.model && typeof document.model === 'object' && !Array.isArray(document.model)) visit(document.model, 'apiKey', 'setup:model.apiKey');
   if (document.google && typeof document.google === 'object' && !Array.isArray(document.google)) {
     visit(document.google, 'clientSecret', 'setup:google.clientSecret');
+    visit(document.google, 'pendingClientSecret', 'setup:google.pendingClientSecret');
     visit(document.google, 'refreshToken', 'setup:google.refreshToken');
   }
   const connections = document.connections;
@@ -143,13 +144,30 @@ export function visitSetupSecrets(document, visit) {
   for (const [id, record] of Object.entries(connections)) {
     if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
     for (const field of CONNECTION_SECRET_KEYS) visit(record, field, `setup:connections.${id}.${field}`);
+    const broker = record.broker;
+    if (broker && typeof broker === 'object' && !Array.isArray(broker)) {
+      for (const field of ['grantId', 'refreshCapability', 'refreshProof']) visit(broker, field, `setup:connections.${id}.broker.${field}`);
+    }
   }
+}
+
+function queryUrl(value) {
+  if (typeof value !== 'string' || isSealed(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.search || url.username || url.password);
+  } catch { return false; }
+}
+
+function shouldSealUrl(value) {
+  return (typeof value === 'string' && value.startsWith(SEAL_PREFIX)) || queryUrl(value);
 }
 
 export function visitMcpSecrets(document, visit) {
   if (!document || typeof document !== 'object' || Array.isArray(document)) return;
   for (const [id, config] of Object.entries(document)) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) continue;
+    if (shouldSealUrl(config.url)) visit(config, 'url', `mcp:${id}:url`);
     for (const bucket of ['headers', 'env']) {
       const map = config[bucket];
       if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
@@ -164,6 +182,7 @@ export function visitMcpSecrets(document, visit) {
       visit(oauth.clientInformation, 'client_secret', `mcp:${id}:oauth.client_secret`);
     }
     visit(oauth, 'codeVerifier', `mcp:${id}:oauth.codeVerifier`);
+    if (shouldSealUrl(oauth.resourceUrl)) visit(oauth, 'resourceUrl', `mcp:${id}:oauth.resourceUrl`);
   }
 }
 
