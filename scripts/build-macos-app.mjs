@@ -196,7 +196,7 @@ if [ -z "${'${UNPROMPTED_BOOTSTRAP_TOKEN:-}'}" ]; then
   UNPROMPTED_BOOTSTRAP_TOKEN="$(cd "$APP" && "$NODE" --input-type=module -e 'import { createBootstrapToken } from "./src/local-session.js"; process.stdout.write(createBootstrapToken());')" || exit 1
 fi
 export PORT UNPROMPTED_DESKTOP_APP=1 UNPROMPTED_CONFIG_DIR="$DATA" UNPROMPTED_BOOTSTRAP_TOKEN
-BOOTSTRAP_URL="$("$NODE" --input-type=module -e 'console.log(`http://127.0.0.1:${process.env.PORT}/?bootstrap=${encodeURIComponent(process.env.UNPROMPTED_BOOTSTRAP_TOKEN)}`)')" || exit 1
+BOOTSTRAP_URL="$("$NODE" --input-type=module -e 'console.log("http://127.0.0.1:" + process.env.PORT + "/?bootstrap=" + encodeURIComponent(process.env.UNPROMPTED_BOOTSTRAP_TOKEN))')" || exit 1
 LOG="$DATA/server.log"
 opened=0
 server_pid=""
