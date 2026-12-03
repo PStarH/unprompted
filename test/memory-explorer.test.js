@@ -54,6 +54,16 @@ for (const count of [100, 250, 500]) test(`search retrieves real memories from $
   assert.equal(service.browse({ q: 'this phrase does not exist XYZ', status: 'remembered' }).records.length, 0);
 });
 
+test('temporal queries keep the same window when the fixture moves to a later date', () => {
+  const referenceNow = '2027-06-01T09:00:00.000Z';
+  const now = Date.parse(referenceNow);
+  const query = 'Find the preference 林晨 expressed several weeks ago';
+  const baseline = createMemoryExplorerFixture(100);
+  const shifted = createMemoryExplorerFixture(100, referenceNow);
+  assert.equal(rankMemoryResults(baseline.records, query, { now }).length, 0);
+  assert.deepEqual(rankMemoryResults(shifted.records, query, { now }).map(record => record.id), ['old-preference']);
+});
+
 test('the old nine bucket edges are absent; same scope and source do not create semantic links', () => {
   const records = createDemoMemoryRecords(100);
   const state = { taskMemories: Object.fromEntries(records.map(record => [record.id, { ...record, scope: { entity: record.scope.entity, deliverable: record.scope.deliverable } }])) };

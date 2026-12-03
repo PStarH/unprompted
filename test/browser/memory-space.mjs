@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixtureFetch, startFixtureServer } from './fixture-server.mjs';
 import { SqliteStore } from '../../src/durable/store.js';
 import { seedMemoryExplorerStore } from '../fixtures/memory-explorer.js';
 
@@ -34,6 +34,40 @@ try {
   assert.equal(await page.locator('.memory-inspector').count(), 0);
   await page.screenshot({ path: `${output}/desktop-find.png`, fullPage: true });
   check('default-screen-is-search-and-recent-results-without-a-graph-or-category-grid');
+
+  await page.setViewportSize({ width: 320, height: 900 });
+  const compactTopbar = await page.evaluate(() => {
+    const { clientWidth, scrollWidth } = document.documentElement;
+    const topbar = document.querySelector('.topbar');
+    const { left, right, width, height } = document.querySelector('#themeToggle').getBoundingClientRect();
+    return { clientWidth, scrollWidth, topbarWidth: topbar.clientWidth, topbarScrollWidth: topbar.scrollWidth,
+      left, right, width, height, connection: document.querySelector('#connectionText').textContent };
+  });
+  assert.equal(compactTopbar.clientWidth, 320);
+  assert.equal(compactTopbar.scrollWidth, compactTopbar.clientWidth, `320px top bar overflows with "${compactTopbar.connection}"`);
+  assert.equal(compactTopbar.topbarScrollWidth, compactTopbar.topbarWidth);
+  assert.ok(compactTopbar.left >= 0 && compactTopbar.right <= compactTopbar.clientWidth);
+  assert.ok(compactTopbar.width >= 44 && compactTopbar.height >= 44, 'The theme control keeps a 44×44px touch target.');
+  check('phone-top-bar-fits-320px-with-a-44px-theme-target');
+
+  await page.setViewportSize({ width: 1440, height: 480 });
+  const filters = page.locator('.memory-filters');
+  await filters.locator('summary').click();
+  await page.waitForFunction(() => document.querySelector('.memory-filter-fields')?.style.position === 'fixed');
+  await page.evaluate(() => window.scrollBy(0, 48));
+  await page.waitForFunction(() => {
+    const filters = document.querySelector('.memory-filters[open]');
+    const anchor = filters?.querySelector('summary').getBoundingClientRect();
+    const panel = filters?.querySelector('.memory-filter-fields').getBoundingClientRect();
+    return window.scrollY > 0 && anchor && panel && Math.abs(panel.top - anchor.bottom - 8) <= 1;
+  }, null, { timeout: 5000 });
+  await page.locator('[data-view="home"]').click();
+  await page.locator('#viewHome').waitFor();
+  await page.locator('[data-view="memory"]').click();
+  assert.equal(await page.locator('.memory-filters[open]').count(), 0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  check('filter-popover-follows-scroll-and-closes-on-navigation');
 
   const inspectorSection = { overview: /^(Overview|概览)$/, related: /^(Related|关联)$/, history: /^(History|历史)$/ };
   const sectionTimeout = 15000;
@@ -281,6 +315,7 @@ try {
   check('desktop-tablet-and-phone-inspector-and-search-fit-both-languages');
 
   const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await touch.addCookies(await page.context().cookies(fixture.base));
   const phone = await touch.newPage();
   await phone.goto(fixture.base + '/#memory');
   await phone.locator('.memory-search-result').first().waitFor();
@@ -319,18 +354,28 @@ try {
     if (document.activeElement !== input || !input.isConnected) throw new Error('IME composition lost focus');
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '林晨' }));
   });
-  await page.waitForFunction(() => document.querySelector('.memory-result-content')?.textContent.includes('林晨'));
+  await page.waitForFunction(() => document.querySelector('.memory-results:not([aria-busy]) .memory-result-content')?.textContent.includes('林晨'));
   assert.equal(await search.inputValue(), '林晨');
   assert.equal(await search.evaluate(input => document.activeElement === input), true);
-  let release, started;
+  let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const requested = new Promise(resolve => { started = resolve; });
   await page.route('**/api/memory-space?**', async route => {
-    if (new URL(route.request().url()).searchParams.get('q') === 'nonexistent-delay') { started(); await gate; }
+    if (new URL(route.request().url()).searchParams.get('q') === '') await gate;
     await route.continue();
   });
-  await search.fill('nonexistent-delay'); await requested;
-  await search.fill('studio blue drawer'); release();
+  const requested = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/memory-space' && url.searchParams.get('q') === '';
+  });
+  try {
+    await search.fill(''); await requested;
+    const pendingResults = page.locator('.memory-results[aria-busy="true"]');
+    await pendingResults.waitFor({ timeout: 5000 });
+    assert.match(await pendingResults.locator('.memory-result-content').first().innerText(), /林晨/);
+    await search.fill('studio blue drawer');
+    await page.locator('.memory-progress[role="status"]').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.memory-empty').count(), 0);
+  } finally { release(); }
   await page.waitForFunction(() => document.querySelector('.memory-search-result')?.dataset.memoryId === 'isolated-key');
   await page.unroute('**/api/memory-space?**');
   let failed = 0;
@@ -346,8 +391,10 @@ try {
   check('ime-latest-query-wins-and-failed-search-retries-without-a-request-loop');
 
   await find('studio blue drawer', 'isolated-key', 'Retrieve an isolated memory before permanent Forget');
-  const forgotten = await page.request.post(fixture.base + '/api/privacy/forget', { data: { kind: 'memory', id: 'isolated-key' } });
-  assert.equal(forgotten.status(), 200, await forgotten.text());
+  const forgotten = await fixtureFetch(fixture.base, '/api/privacy/forget', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'memory', id: 'isolated-key' })
+  });
+  assert.equal(forgotten.status, 200, await forgotten.text());
   await page.waitForFunction(() => !document.querySelector('.memory-inspector'));
   assert.equal(await page.locator('.memory-space-node').count(), 0);
   check('permanent-forget-removes-selected-memory-and-cached-exploration-content');
@@ -356,7 +403,7 @@ try {
   demo = await startFixtureServer({ demo: true, serverEnv: { UNPROMPTED_DEMO_MEMORY_COUNT: '100' } });
   const demoPage = await browser.newPage();
   demoPage.on('pageerror', error => errors.push(error.message));
-  await demoPage.goto(demo.base + '/#memory');
+  await demoPage.goto(demo.bootstrapUrl + '#memory');
   await demoPage.locator('.memory-result-open').first().click();
   await demoPage.locator('.memory-inspector [data-preserve^="memory-versions-"]').waitFor({ state: 'attached' });
   await demoPage.waitForFunction(() => !document.querySelector('.memory-inspector-context [role=status]'));

@@ -28,11 +28,12 @@ export function createMemorySpace({ context, update, post, applyState, notify, g
   const cache = new Map();
   let editing = null, composing = false, busy = false, action = null, workspace = null;
   const dialog = byId('durableDialog');
+  const memoryView = byId('viewMemory');
 
   function current() { return cache.get(focusId) || null; }
   function remember(memory) { if (memory) cache.set(memory.id, { ...cache.get(memory.id), ...memory }); }
   function rememberDetail(result) { remember(result.memory); for (const memory of result.context?.memories || []) remember(memory); }
-  function visible() { return !byId('viewMemory').hidden; }
+  function visible() { return !memoryView.hidden; }
   async function request(path, options = {}) {
     const response = await fetch(path, options);
     const result = await response.json().catch(() => ({}));
@@ -74,17 +75,15 @@ export function createMemorySpace({ context, update, post, applyState, notify, g
     try {
       const result = await request(`/api/memory-space?${parameters}`);
       if (sequence !== browseSequence) return;
-      records = result.records || []; records.forEach(remember); lastQuery = query; recordsTotal = result.total ?? records.length; loadError = null;
+      records = result.records || []; records.forEach(remember); lastQuery = parameters.get('q'); recordsTotal = result.total ?? records.length; loadError = null;
       loadedRevision = revision;
-      // Selection and exploration are independent of the search result window.
-      render();
       if (focusId) void loadDetail(focusId);
     } catch (error) {
       // A stale failure belongs to a query the user already replaced. It must
       // not project an error over the newer query; finally still schedules the
       // latest successor.
       if (sequence !== browseSequence) return;
-      loadError = error.message; loadedRevision = revision; render();
+      loadError = error.message; loadedRevision = revision;
     }
     finally { loading = false; if (sequence !== browseSequence) void load({ force: true }); else render(); }
   }
@@ -123,15 +122,14 @@ export function createMemorySpace({ context, update, post, applyState, notify, g
   }
   function results() {
     if (loadError) return '';
-    if (loading && lastQuery !== query) return `<p class="memory-progress" role="status">${t('正在查找记忆…', 'Finding memories…')}</p>`;
-    if (!records.length) return empty();
+    const searching = lastQuery !== query;
     const needle = query.trim().toLocaleLowerCase();
     const items = needle ? records.filter(memory => `${memory.content || ''} ${memory.text || ''} ${sourceLabel(memory)} ${JSON.stringify(memory.match || {})}`.toLocaleLowerCase().includes(needle)) : [...records];
-    if (!items.length) return empty();
+    if (!items.length) return searching ? `<p class="memory-progress" role="status">${t('正在查找记忆…', 'Finding memories…')}</p>` : empty();
     if (!query && sort === 'oldest') items.reverse();
     if (!query && sort === 'content') items.sort((a, b) => (a.content || a.text).localeCompare(b.content || b.text));
     const shownTotal = needle ? items.length : recordsTotal;
-    return `<section class="memory-results" aria-label="${t('记忆搜索结果', 'Memory search results')}"><header class="memory-results-heading"><h2>${query ? t('搜索结果', 'Search results') : t('最近记住', 'Recently remembered')}</h2><span role="status">${query ? shownTotal : Math.min(pageSize, items.length)}${t(' 条', query && shownTotal === 1 ? ' result' : query ? ' results' : ' recent memories')}${!needle && recordsTotal > records.length ? t('，请缩小搜索范围', '; narrow the query for more') : ''}</span></header>${items.slice(0, pageSize).map(memoryRow).join('')}${items.length > pageSize ? `<button class="memory-more text-button" data-memory-more>${t('显示更多记忆', 'Show more memories')}</button>` : ''}</section>`;
+    return `<section class="memory-results" aria-label="${t('记忆搜索结果', 'Memory search results')}"${searching ? ' aria-busy="true"' : ''}><header class="memory-results-heading"><h2>${query ? t('搜索结果', 'Search results') : t('最近记住', 'Recently remembered')}</h2><span role="status">${query ? shownTotal : Math.min(pageSize, items.length)}${t(' 条', query && shownTotal === 1 ? ' result' : query ? ' results' : ' recent memories')}${!needle && recordsTotal > records.length ? t('，请缩小搜索范围', '; narrow the query for more') : ''}</span></header>${items.slice(0, pageSize).map(memoryRow).join('')}${items.length > pageSize ? `<button class="memory-more text-button" data-memory-more>${t('显示更多记忆', 'Show more memories')}</button>` : ''}</section>`;
   }
   function inspector(memory) {
     if (!memory) return '';
@@ -308,7 +306,8 @@ export function createMemorySpace({ context, update, post, applyState, notify, g
     loadedRevision = null; render(); void load({ force: true });
   });
   function placeFilters() {
-    const filters = byId('memoryContent')?.querySelector('.memory-filters[open]');
+    if (!visible()) return;
+    const filters = memoryView.querySelector('.memory-filters[open]');
     const panel = filters?.querySelector('.memory-filter-fields');
     const anchor = filters?.querySelector('summary');
     if (!panel || !anchor) return;
@@ -330,7 +329,11 @@ export function createMemorySpace({ context, update, post, applyState, notify, g
   document.addEventListener('toggle', event => {
     if (event.target.closest?.('.memory-filters')) placeFilters();
   }, true);
-  window.addEventListener('resize', () => placeFilters());
+  window.addEventListener('resize', placeFilters);
+  window.addEventListener('scroll', placeFilters, { passive: true });
+  new MutationObserver(() => {
+    if (!visible()) memoryView.querySelector('.memory-filters[open]')?.removeAttribute('open');
+  }).observe(memoryView, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('change', event => {
     if (event.target.hasAttribute('data-memory-kind')) kind = event.target.value;
     else if (event.target.hasAttribute('data-memory-scope-filter')) scope = event.target.value;
