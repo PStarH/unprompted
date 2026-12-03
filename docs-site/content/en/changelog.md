@@ -1,9 +1,34 @@
 ---
 title: Changelog
-description: What shipped in the current preview, version 0.5.1.
+description: What shipped in the current preview, version 0.5.2.
 ---
 
-This is a pre-1.0 preview. The notes below summarize version 0.5.1, which merges the tagged 0.4.0 line with the 0.5.0 candidate, and the published 0.3.0 release, dated 2026-10-28. The full text is the repository [changelog](https://github.com/PStarH/unprompted/blob/main/CHANGELOG.md).
+This is a pre-1.0 preview. The notes below summarize official version 0.5.2, then 0.5.1, which merged the tagged 0.4.0 line with the 0.5.0 candidate, and the published 0.3.0 release, dated 2026-10-28. The full text is the repository [changelog](https://github.com/PStarH/unprompted/blob/main/CHANGELOG.md).
+
+## 0.5.2 — 2026-12-03
+
+This official release promotes the reviewed preview line onto `main`. It remains a pre-1.0 preview. The published macOS arm64 app is **unsigned and not notarized**, so Gatekeeper will warn on first open. Connectors, OAuth and Shadow Mode are not live in this build. The core approval and preparation loop works; the walkthrough is a local simulation. Signing, notarization and real-account acceptance remain separate work.
+
+### App package
+
+- An official unsigned macOS arm64 zip is published with this tag, bundled with official Node.js v22.23.4 darwin-arm64.
+- The unsigned-app launcher opens a local bootstrap session, and the launcher template is valid JavaScript.
+
+### Security
+
+- Pending OAuth fields, Notion credentials and MCP server addresses that include query parameters are sealed at rest, in addition to the credential encryption introduced in 0.5.1. The Chinese README no longer says tokens are stored unencrypted.
+- Local authority and MCP identity checks were tightened.
+
+### Interface and navigation
+
+- Section navigation stays in sync with in-app transitions, deep links and back/forward history; only one current section is marked.
+- Returning home focuses search. Switching language no longer clears the attention filter.
+- Mobile navigation can show pending decisions.
+- Task evidence can be shown before review. MCP attachment descriptors (kind, MIME, size) can appear without keeping file bytes or provider URLs.
+
+### Website
+
+- The site download points at this official unsigned v0.5.2 artifact. The star count stays hidden while it is zero. Copy does not claim that connectors, OAuth or Shadow Mode are live.
 
 ## 0.5.1 — 2026-11-17
 
