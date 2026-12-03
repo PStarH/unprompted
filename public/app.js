@@ -550,6 +550,7 @@ function renderContext(state) {
 let selectedFilter = 'all';
 let connected = false;
 let currentView = 'home';
+let viewUpdateId = 0;
 const viewScrollPositions = new Map();
 let searchQuery = '';
 let localWorkspace = null;
@@ -563,7 +564,7 @@ let workspaceUI = null;
 let mcpUI = null;
 let durableUI = null;
 let memorySpaceUI = null;
-const viewNames = { home: '工作台', activity: '日志', attention: '需要你', memory: '记忆', sources: '连接', preferences: '设置' };
+const viewNames = { home: '工作台', activity: '日志', memory: '记忆', sources: '连接', preferences: '设置' };
 const isClosedTask = task => ['completed', 'cancelled'].includes(task.status) || (task.status === 'blocked' && !task.action && !task.failure);
 const attentionContext = () => ({ connections: workspaceConnections(setupState), taskWaits: current?.taskWaits });
 const needsTaskDecision = task => needsUserAttention(task, attentionContext());
@@ -1707,33 +1708,39 @@ function render(state, { allowWorkspaceChange = false } = {}) {
   renderDashboard();
 }
 
-function setView(name, navigate = true) {
-  if (name === 'attention') {
-    name = 'home';
+function setView(name, navigate = true, focusTarget = null) {
+  const attention = name === 'attention';
+  if (!Object.hasOwn(viewNames, name)) name = 'home';
+  if (attention) {
     selectedFilter = 'attention';
     workspaceUI?.select(null);
     if (location.hash === '#attention') history.replaceState(null, '', '#home');
   } else if (name === 'home') selectedFilter = 'all';
-  if (!Object.hasOwn(viewNames, name)) name = 'home';
+  const updateId = ++viewUpdateId;
+  const sourceHash = location.hash;
   const changed = name !== currentView;
-  if (changed) viewScrollPositions.set(currentView, window.scrollY);
   const apply = () => {
-    for (const [key, label] of Object.entries(viewNames)) {
+    if (updateId !== viewUpdateId || sourceHash !== location.hash) return;
+    if (changed) viewScrollPositions.set(currentView, window.scrollY);
+    for (const key of Object.keys(viewNames)) {
       const view = byId('view' + key[0].toUpperCase() + key.slice(1));
       if (view) view.hidden = key !== name;
       const link = document.querySelector(`[data-view="${key}"]`);
       link?.classList.toggle('active', key === name);
       if (key === name) link?.setAttribute('aria-current', 'page'); else link?.removeAttribute('aria-current');
     }
-    byId('pageCrumb').textContent = copy(viewNames[name]);
+    const crumb = byId('pageCrumb');
+    crumb.dataset.copy = viewNames[name];
+    crumb.textContent = copy(crumb.dataset.copy);
     currentView = name;
     if (current) renderDashboard();
     if (navigate) {
       const heading = byId(`view${name[0].toUpperCase()}${name.slice(1)}`).querySelector('h1');
-      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+      if (heading && !focusTarget) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
       window.scrollTo({ top: viewScrollPositions.get(name) || 0, behavior: 'instant' });
+      focusTarget?.focus();
     }
-    if (navigate && location.hash !== ui`#${name}`) location.hash = name;
+    if (navigate && location.hash !== `#${name}`) location.hash = name;
   };
   if (changed && typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     document.startViewTransition(apply);
@@ -2408,7 +2415,7 @@ document.addEventListener('keydown', event => {
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     setFilter(tabs[index].dataset.filter); tabs[index].focus(); return;
   }
-  if (event.key === '/') { event.preventDefault(); setView('home'); byId('taskSearch').hidden = false; byId('taskSearch').focus(); return; }
+  if (event.key === '/') { event.preventDefault(); setView('home', true, byId('taskSearch')); return; }
   if (event.key.toLowerCase() === 'z') {
     if (byId('toast').classList.contains('visible')) byId('toast').querySelector('[data-toast-reopen]')?.click();
     return;
@@ -2477,7 +2484,6 @@ function applyLocale() {
   byId('languageSelect').value = getLocale();
   byId('todayDate').textContent = formatDate();
   byId('connectionText').textContent = copy(connected ? (runtime?.demo?.enabled ? '本地模拟' : '实时连接') : '重新连接中');
-  setView(currentView, false);
   if (runtime) renderRuntime(runtime);
   if (setupState) updateContent('setupContent', renderSetupPanel());
   if (lastToast && byId('toast').classList.contains('visible')) toast(lastToast.message, lastToast.isError, lastToast.action);
