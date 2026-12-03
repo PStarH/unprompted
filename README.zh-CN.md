@@ -96,13 +96,13 @@ npm run demo
 **正常启动不会播放样例或生成虚构任务。**
 
 <details>
-<summary><strong>官方未签名 macOS 应用（0.5.2，Apple 芯片）</strong></summary>
+<summary><strong>官方未签名 macOS 应用（0.5.2.1，Apple 芯片）</strong></summary>
 
-从 [v0.5.2 发布页](https://github.com/PStarH/unprompted/releases/tag/v0.5.2)
-下载 `Unprompted-0.5.2-macos-arm64-unsigned.zip`（55,451,299 字节），并用以下 SHA-256 校验：
+从 [v0.5.2.1 发布页](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.1)
+下载 `Unprompted-0.5.2.1-macos-arm64-unsigned.zip`（55,451,814 字节），并用以下 SHA-256 校验：
 
 ```
-48232fcef071136962065c3a860a5ac306c279cb9d8c343ddc02fa0d936b1de0
+1ac37b1b234d019ec2bb36738a81a9d18e58d0c31aee0ee6ee6a189f6ec6a306
 ```
 
 解压后把 `Unprompted.app` 移到 `/Applications`。应用未签名、未经 Apple 公证，

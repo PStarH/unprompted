@@ -125,14 +125,14 @@ emails, documents and work it found, and an empty result stays empty. **Normal
 startup never plays a sample or invents tasks.**
 
 <details>
-<summary><strong>Official unsigned macOS app (0.5.2, Apple silicon)</strong></summary>
+<summary><strong>Official unsigned macOS app (0.5.2.1, Apple silicon)</strong></summary>
 
-Download `Unprompted-0.5.2-macos-arm64-unsigned.zip` from the
-[v0.5.2 release](https://github.com/PStarH/unprompted/releases/tag/v0.5.2)
-(55,451,299 bytes). Check the SHA-256:
+Download `Unprompted-0.5.2.1-macos-arm64-unsigned.zip` from the
+[v0.5.2.1 release](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.1)
+(55,451,814 bytes). Check the SHA-256:
 
 ```
-48232fcef071136962065c3a860a5ac306c279cb9d8c343ddc02fa0d936b1de0
+1ac37b1b234d019ec2bb36738a81a9d18e58d0c31aee0ee6ee6a189f6ec6a306
 ```
 
 Unzip and move `Unprompted.app` to `/Applications`. The app is unsigned and not

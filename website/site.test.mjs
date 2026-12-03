@@ -47,7 +47,7 @@ test('self-hosted animation distributions preserve their license notices', () =>
   }
 });
 
-test('landing copy stays honest about official unsigned v0.5.2, connectors, and zero stars', () => {
+test('landing copy stays honest about official unsigned v0.5.2.1, connectors, and zero stars', () => {
   const html = readFileSync(resolve(root, 'index.html'), 'utf8');
   const copy = readFileSync(resolve(root, 'copy.js'), 'utf8');
   const css = readFileSync(resolve(root, 'styles.css'), 'utf8');
@@ -55,11 +55,12 @@ test('landing copy stays honest about official unsigned v0.5.2, connectors, and 
   assert.equal((html + copy).includes('preview · v0.5.1'), false);
   assert.equal((html + copy).includes('开源预览 · v0.5.1'), false);
   assert.equal((html + copy).includes('Official main remains v0.5.1'), false);
-  assert.match(copy, /Official v0\.5\.2 · unsigned macOS/);
-  assert.match(copy, /官方 v0\.5\.2 · 未签名 macOS/);
+  assert.match(copy, /Official v0\.5\.2\.1 · unsigned macOS/);
+  assert.match(copy, /官方 v0\.5\.2\.1 · 未签名 macOS/);
   assert.match(html + copy, /This preview does not have connectors or OAuth live/);
-  assert.match(html, /releases\/download\/v0\.5\.2\/Unprompted-0\.5\.2-macos-arm64-unsigned\.zip/);
+  assert.match(html, /releases\/download\/v0\.5\.2\.1\/Unprompted-0\.5\.2\.1-macos-arm64-unsigned\.zip/);
   assert.equal(html.includes('v0.5.2-preview.20261203.1'), false);
+  assert.equal(html.includes('Unprompted-0.5.2-macos-arm64-unsigned.zip'), false);
   assert.match(copy, /本次预览尚未上线连接器或 OAuth/);
   assert.equal(copy.includes('Connect one tool'), false);
   assert.equal(html.includes('Connect one tool'), false);
