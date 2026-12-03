@@ -125,6 +125,26 @@ emails, documents and work it found, and an empty result stays empty. **Normal
 startup never plays a sample or invents tasks.**
 
 <details>
+<summary><strong>Official unsigned macOS app (0.5.2, Apple silicon)</strong></summary>
+
+Download `Unprompted-0.5.2-macos-arm64-unsigned.zip` from the
+[v0.5.2 release](https://github.com/PStarH/unprompted/releases/tag/v0.5.2)
+(55,451,299 bytes). Check the SHA-256:
+
+```
+48232fcef071136962065c3a860a5ac306c279cb9d8c343ddc02fa0d936b1de0
+```
+
+Unzip and move `Unprompted.app` to `/Applications`. The app is unsigned and not
+notarized, so Gatekeeper will warn on first open; right-click it and choose
+**Open**, or run `xattr -dr com.apple.quarantine /Applications/Unprompted.app`.
+Run it from an APFS disk; launching from an exFAT external drive can hang. Your
+data is kept in `~/Library/Application Support/Unprompted` and is not removed
+when you delete the app. Connectors, OAuth and Shadow Mode are not live in this
+build.
+</details>
+
+<details>
 <summary><strong>Previous macOS app preview (0.3.0, Apple silicon)</strong></summary>
 
 Download `Unprompted-0.3.0-macos-arm64.zip` from

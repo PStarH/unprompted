@@ -1,47 +1,53 @@
-# Unprompted preview 2026-12-03.1 (unsigned macOS arm64)
+# Unprompted v0.5.2 (unsigned macOS arm64)
 
-This is an **unsigned, not notarized** macOS arm64 developer preview. It is **not** a formal signed or notarized release, and it is not a GA tag such as v0.6.0. Official `main` remains Unprompted v0.5.1 (`137949bf9e65d537bdd00494a76f1cd9a36fe053`, Latest on GitHub).
+This is the official Unprompted **v0.5.2** release. It remains a pre-1.0 preview.
+The published macOS arm64 app is **unsigned and not notarized**. Gatekeeper will
+warn on first open. This is not a signed or notarized build, and it is not a GA
+tag such as v0.6.0.
 
-- Source tip: the commit tagged `v0.5.2-preview.20261203.1` (this prerelease target)
-- Public Pages / preview branch: `preview/20261201-open-source`
-- Named complete line: `preview/20261203-complete` (same history)
-- Prerelease tag: `v0.5.2-preview.20261203.1`
-- Site: https://unprompted.pstarh.tech/ and https://pstarh.github.io/unprompted/
-- Earlier prereleases `v0.5.2-preview.20261201` and `v0.5.2-preview.20261203` are unchanged
+- Official `main` and GitHub Latest: Unprompted v0.5.2
+- Source commit: the commit tagged `v0.5.2`
+- Existing preview prereleases `v0.5.2-preview.20261201`,
+  `v0.5.2-preview.20261203` and `v0.5.2-preview.20261203.1` are unchanged and
+  remain prereleases
 
-## What landed in this increment
-
-Unique leftover product-facing UI from a local dirty worktree (`attachment-ux`): the app can show MCP attachment descriptors (kind, MIME, size) without keeping file bytes or provider URLs. The unsigned-app launcher template was also fixed so the bootstrap URL line is valid JavaScript and the app can be rebuilt.
+Connectors, OAuth and Shadow Mode are not live in this build. The core approval
+and preparation loop works; the walkthrough is a local simulation. Signing,
+notarization and real-account acceptance remain separate work.
 
 ## Attached unsigned zip
 
-- File: `Unprompted-macos-arm64-unsigned-preview-20261203.1.zip`
-- Size: 56,540,566 bytes
-- SHA-256: `f61659d5d488827f6885efe28a8313a9572c9ee004089b1adc36d8948b0fba16`
+- File: `Unprompted-0.5.2-macos-arm64-unsigned.zip`
+- Size: 55451299 bytes
+- SHA-256: `48232fcef071136962065c3a860a5ac306c279cb9d8c343ddc02fa0d936b1de0`
 
-macOS Gatekeeper will warn or block this on first open. Do not treat it as a notarized or signed distribution.
-
-The bundled runtime is official Node.js **v22.23.4** darwin-arm64. These checksums come from the app's `Contents/Resources/runtime/verification.json`, which records: "The app bundle is unsigned and unpublished." `package.json` / Info.plist application version remains **0.5.1** (the official numeric version).
+The bundled runtime is official Node.js **v22.23.4** darwin-arm64. These
+checksums come from the app's `Contents/Resources/runtime/verification.json`,
+which records that the app bundle is unsigned:
 
 - Official Node archive SHA-256: `c9e1dbc748b33ed2d14f42445191ecaf14c56259c7a9a26d0042c49ec2b66428` (`node-v22.23.4-darwin-arm64.tar.gz`)
 - Bundled Node binary SHA-256: `2cc28a1880d0774616959f2210ee739bffa6ac695c887e8988a496a21271f6c0`
+- Application version in `package.json` / Info.plist: **0.5.2**
 
-## Tests actually run for this increment (8GB Mac, focused only)
+On first launch, right-click the app and choose Open, or run
+`xattr -dr com.apple.quarantine /Applications/Unprompted.app`. Run it from an
+APFS disk; launching from an exFAT external drive can hang.
 
-A new full 2589-test suite was **not** run (memory). Official full-suite result remains the earlier 2589-run: **2584 pass / 4 fail / 1 cancelled**. Do not read this preview as a clean 2589/2589 score.
+## What was checked
 
-Focused checks on the preview line after porting the attachment-descriptor UI (`fee7527`) and the launcher-template fix (`8f05dc7`), with `TMPDIR=/tmp` and Node v22.22.0 (packaging used official Node v22.23.4 inside the app):
+- `scripts/build-macos-app.mjs` with official Node.js v22.23.4 darwin-arm64
+- `scripts/smoke-macos-app.mjs` against the attached unsigned app: **passed**
+  (v22.23.4, arm64). Confirmed launcher, automatic port, local bootstrap session,
+  first-view start, and verified simulated delivery. No browser was opened and
+  no user setup was used.
+- The historical file `videos/historical-not-for-release/unprompted-google-oauth-demo.mp4`
+  is not in the zip.
 
-- `test/tool-attachments.test.js`: **8 pass / 0 fail**
-- `test/mcp-api.test.js`: **2 pass / 0 fail**
-- `scripts/smoke-macos-app.mjs` against the attached unsigned app: **passed** (v22.23.4, arm64). Confirmed launcher, automatic port, local bootstrap session, first-view start, and verified simulated delivery. No browser was opened and no user setup was used.
+This release does not claim a new official full-suite score. The last recorded
+official full suite remains 2584 pass / 4 fail / 1 cancelled.
 
-Earlier focused checks from `v0.5.2-preview.20261203` are not re-asserted here.
+## Opening the unsigned app
 
-## What is not live
-
-Shadow Mode is not enabled. Connectors and OAuth are not live in this preview.
-
-## License
-
-Apache-2.0.
+macOS Gatekeeper will warn because the app is unsigned. That is expected. After
+you have checked the SHA-256, use Open anyway / right-click Open, or clear the
+quarantine attribute as shown above.

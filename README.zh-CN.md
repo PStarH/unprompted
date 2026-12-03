@@ -96,6 +96,23 @@ npm run demo
 **正常启动不会播放样例或生成虚构任务。**
 
 <details>
+<summary><strong>官方未签名 macOS 应用（0.5.2，Apple 芯片）</strong></summary>
+
+从 [v0.5.2 发布页](https://github.com/PStarH/unprompted/releases/tag/v0.5.2)
+下载 `Unprompted-0.5.2-macos-arm64-unsigned.zip`（55,451,299 字节），并用以下 SHA-256 校验：
+
+```
+48232fcef071136962065c3a860a5ac306c279cb9d8c343ddc02fa0d936b1de0
+```
+
+解压后把 `Unprompted.app` 移到 `/Applications`。应用未签名、未经 Apple 公证，
+首次打开时 Gatekeeper 会警告：请右键选择**打开**，或运行
+`xattr -dr com.apple.quarantine /Applications/Unprompted.app`。请在 APFS 磁盘上运行；从 exFAT 外接盘启动可能卡住。
+数据保存在 `~/Library/Application Support/Unprompted`，删除应用不会删除数据。
+本构建没有上线连接器、OAuth 或 Shadow Mode。
+</details>
+
+<details>
 <summary><strong>旧版 macOS 应用预览（0.3.0，Apple 芯片）</strong></summary>
 
 从 [Releases](https://github.com/PStarH/unprompted/releases) 下载 `Unprompted-0.3.0-macos-arm64.zip`，用
