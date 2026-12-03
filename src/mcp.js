@@ -12,7 +12,7 @@ import { registerToolFallback } from './tool-catalog.js';
 
 function mcpClientVersion() {
   const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  if (typeof manifest.version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/.test(manifest.version)) {
+  if (typeof manifest.version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(?:[-+][0-9A-Za-z.-]+)?$/.test(manifest.version)) {
     throw new Error('The package manifest must contain a valid semantic version string.');
   }
   return manifest.version;

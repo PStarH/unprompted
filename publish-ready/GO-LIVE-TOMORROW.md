@@ -2,9 +2,7 @@
 
 These are for the morning of 2026-12-02 (Asia/Shanghai), after a final look at the materials. Regular git push only. Never force-push. Never rewrite history. Do not merge official `main` unless Pages cannot be updated any other way.
 
-Run from the preview worktree only:
-
-`/Volumes/WorkDisk/tmp/unprompted-preview-20261201`
+Run from the isolated preview worktree only. Do not use a machine-specific path in this document.
 
 ## 1. Confirm the local tree
 
@@ -26,9 +24,9 @@ Do not push `main`. Do not `--force`.
 
 ```
 ditto -c -k --keepParent \
-  /Volumes/WorkDisk/tmp/unprompted-preview-20261201-macos-arm64-unsigned.app \
-  /tmp/Unprompted-macos-arm64-unsigned-preview-20261201.zip
-shasum -a 256 /tmp/Unprompted-macos-arm64-unsigned-preview-20261201.zip
+  path/to/Unprompted.app \
+  /tmp/Unprompted-macos-arm64-unsigned.zip
+shasum -a 256 /tmp/Unprompted-macos-arm64-unsigned.zip
 ```
 
 Optionally paste the zip SHA-256 into `publish-ready/RELEASE-NOTES.md` before creating the Release. A previous partial zip in `/tmp` was deleted on 2026-12-01 because the ditto run was interrupted; do not reuse a short leftover file.

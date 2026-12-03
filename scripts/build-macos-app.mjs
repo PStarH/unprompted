@@ -21,8 +21,8 @@ if (process.platform !== 'darwin' || !arch) {
   throw new Error(`The local app builder needs macOS arm64 or x64; found ${process.platform}/${process.arch}.`);
 }
 const applicationVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-if (typeof applicationVersion !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(applicationVersion)) {
-  throw new Error('package.json must declare a numeric major.minor.patch version before building the local app.');
+if (typeof applicationVersion !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/.test(applicationVersion)) {
+  throw new Error('package.json must declare a numeric major.minor.patch or major.minor.patch.fix version before building the local app.');
 }
 
 const args = process.argv.slice(2);

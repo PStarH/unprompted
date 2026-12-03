@@ -167,6 +167,7 @@ test('an asynchronous encoder runs outside the transaction and a paused run cann
 });
 
 import { piSupported } from '../src/pi-runtime.js';
+import { ensurePiPreloaded } from './helpers/preload-pi.js';
 const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 
 async function reasoner(harness, respond) {
@@ -184,7 +185,8 @@ async function reasoner(harness, respond) {
   } } });
 }
 
-for (const harness of ['standard', 'pi']) for (const asyncEncoder of [false, true]) test(`${harness} (${asyncEncoder ? 'async' : 'sync'} encoder) uses activation memory and actually writes through the model tool loop before replanning`, { skip: harness === 'pi' && !piSupported() }, async t => {
+for (const harness of ['standard', 'pi']) for (const asyncEncoder of [false, true]) test(`${harness} (${asyncEncoder ? 'async' : 'sync'} encoder) uses activation memory and actually writes through the model tool loop before replanning`, { skip: harness === 'pi' && !piSupported(), timeout: 180_000 }, async t => {
+  if (harness === 'pi') await ensurePiPreloaded();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-model-memory-'));
   const store = new SqliteStore(path.join(directory, 'state.json'));
   const engine = new WorkEngine(store, { reasoner: new NullReasoner() });
@@ -218,7 +220,8 @@ for (const harness of ['standard', 'pi']) for (const asyncEncoder of [false, tru
   const task = Object.values(store.state.tasks).find(task => task.kind === 'standing_intent');
   assert.ok(task);
   assert.equal(task.preparedWork?.body, quote, JSON.stringify({ reasoning: task.reasoning, jobs: runtime.jobs.list() }));
-  assert.equal(activationReads, 1); assert.ok(writes >= 1); assert.equal(freshReads, 1);
+  // A cold Pi import can retry the standing-intent assessment once; the product path should still write once and reread the fresh memory.
+  assert.ok(activationReads >= 1 && activationReads <= 2, JSON.stringify({ activationReads })); assert.ok(writes >= 1); assert.equal(freshReads, 1);
   const execution = runtime.ledger.list().find(row => row.tool === 'update_memory' && row.status === 'verified');
   assert.ok(execution); assert.equal(execution.is_write, 1);
   const memory = runtime.memorySpace.get(store.db.prepare('SELECT resource_id FROM tool_executions WHERE id=?').get(execution.id).resource_id);

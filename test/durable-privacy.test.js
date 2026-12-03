@@ -169,6 +169,54 @@ test('v0.3/29 migration backups and external payloads obey declared deletion ret
   assert.match(result.status.externalRetention, /outside local deletion/);
 });
 
+test('an interrupted JSON migration registers the backup with Forget on the next open', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-migration-interrupt-'));
+  const filename = path.join(directory, 'state.json');
+  const state = emptyState();
+  state.events = [{ id: 'mail-event', type: 'email.received', connectorId: 'fixture', source: 'fixture', payload: { id: 'mail', body: secret }, at: iso() }];
+  state.inbox = [{ id: 'mail', body: secret }];
+  fs.writeFileSync(filename, JSON.stringify(state), { mode: 0o600 });
+  const first = new SqliteStore(filename);
+  first.close();
+  const backup = filename + '.migration-backup';
+  assert.equal(fs.existsSync(backup), true);
+  const opened = new SqliteStore(filename);
+  // Simulate the historical gap: the backup exists and the import completed, but
+  // the retained_files row was never written.
+  opened.database.atomic(() => opened.db.prepare("DELETE FROM retained_files WHERE purpose='legacy_migration_backup'").run());
+  assert.equal(opened.db.prepare("SELECT COUNT(*) n FROM retained_files WHERE purpose='legacy_migration_backup'").get().n, 0);
+  opened.close();
+  const recovered = new SqliteStore(filename);
+  t.after(() => { recovered.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const row = recovered.db.prepare("SELECT path, purpose, delete_on_forget FROM retained_files WHERE purpose='legacy_migration_backup'").get();
+  assert.equal(row.path, backup);
+  assert.equal(row.delete_on_forget, 1);
+  const privacy = new ForgetService(recovered.database, { jobs: recovered.jobs, memory: recovered.memory, store: recovered });
+  const result = await privacy.forget({ kind: 'event', id: 'mail-event' });
+  assert.equal(result.status.backupsRemoved, 1);
+  assert.equal(fs.existsSync(backup), false);
+});
+
+test('a migration interrupted after backup registration still retires the JSON on the next open', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-migration-register-'));
+  const filename = path.join(directory, 'state.json');
+  const state = emptyState();
+  state.events = [{ id: 'mail-event', type: 'email.received', connectorId: 'fixture', source: 'fixture', payload: { id: 'mail', body: secret }, at: iso() }];
+  fs.writeFileSync(filename, JSON.stringify(state), { mode: 0o600 });
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  assert.throws(() => new SqliteStore(filename, { migrationFault: 'after-backup-register' }), /Injected migration interrupt after backup registration/);
+  assert.equal(fs.existsSync(filename), true, 'the JSON is retained if rename did not run');
+  assert.equal(fs.existsSync(filename + '.migration-backup'), false);
+  const store = new SqliteStore(filename);
+  t.after(() => store.close());
+  const backup = filename + '.migration-backup';
+  assert.equal(fs.existsSync(filename), false);
+  assert.equal(fs.existsSync(backup), true);
+  const row = store.db.prepare("SELECT path, purpose, delete_on_forget FROM retained_files WHERE purpose='legacy_migration_backup'").get();
+  assert.equal(row.path, backup);
+  assert.equal(row.delete_on_forget, 1);
+});
+
 test('v0.3/30 Forget retains only opaque invalidation identifiers, never semantic tombstones', async t => {
   const context = setup(t); withMemory(context); dependentRun(context);
   const experience = context.experiences.create({ kind: 'planning_hint', scopeType: 'project', scopeKey: 'A', instruction: secret, effect: { type: 'advisory' } }, { sources: [{ kind: 'memory', id: 'fact' }] });

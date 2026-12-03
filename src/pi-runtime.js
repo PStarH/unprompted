@@ -17,6 +17,10 @@ export function piSupported(version = process.versions.node) {
 }
 
 // Lazy imports keep the deterministic demo usable without installed packages.
+export async function preloadPi(protocol = 'chat-completions') {
+  return loadPi(protocol);
+}
+
 async function loadPi(protocol = 'chat-completions') {
   const api = PI_API_BY_PROTOCOL[modelProtocol(protocol)];
   try {
@@ -94,6 +98,8 @@ export class PiRuntime {
     this.loadSdk = loadSdk;
     this.runs = new Map();
     this.active = new Map();
+    // Warm the SDK in the background so the first real run is not a cold import.
+    this._preload = Promise.resolve().then(() => this.loadSdk()).catch(() => {});
   }
 
   summary(requestId) {

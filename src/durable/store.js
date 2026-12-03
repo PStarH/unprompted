@@ -25,9 +25,9 @@ export const sqliteWorkspacePath = filename => /\.(sqlite|sqlite3|db)$/i.test(fi
 export class SqliteStore {
   #state;
   #mutating = false;
-  constructor(filename, { dateLocale = null, database = null } = {}) {
+  constructor(filename, { dateLocale = null, database = null, migrationFault = null } = {}) {
     this.filename = path.resolve(filename); this.databaseFilename = sqliteWorkspacePath(filename);
-    this.closed = false; this.migrated = false; this.dateLocale = dateLocale;
+    this.closed = false; this.migrated = false; this.dateLocale = dateLocale; this.migrationFault = migrationFault;
     fs.mkdirSync(path.dirname(this.filename), { recursive: true, mode: 0o700 });
     stateFileLock.acquire(this.filename);
     try {
@@ -61,19 +61,49 @@ export class SqliteStore {
         }
       });
       this.refresh();
+      // Re-register a backup left behind if a previous run renamed the JSON
+      // but could not record it in retained_files.
+      this.#recoverUnregisteredMigrationBackup();
       // Only after the committed SQLite snapshot passes integrity and semantic
-      // comparison is the original JSON retired. It is registered for Forget.
+      // comparison is the original JSON retired. Register the backup path with
+      // Forget before renaming, so an interrupt cannot leave an unregistered file.
       if (this.filename !== this.databaseFilename && fs.existsSync(this.filename)) {
         if (this.db.pragma('integrity_check', { simple: true }) !== 'ok' || this.database.get('legacy_import_complete') !== 'true') throw durableError('MIGRATION_VERIFY', 'The JSON migration could not be verified. The original file was retained.');
         const original = readRegularFile(this.filename, { maxBytes: 64 * 1024 * 1024, mode: 0o600 });
         if (createHash('sha256').update(original).digest('hex') !== this.database.get('legacy_import_sha256')) throw durableError('MIGRATION_CHANGED', 'The legacy JSON changed after migration. It was retained for review.');
         const backup = `${this.filename}.migration-backup`;
         if (fs.existsSync(backup)) throw durableError('MIGRATION_BACKUP_EXISTS', 'A migration backup already exists. No file was overwritten.');
+        this.#registerMigrationBackup(backup);
+        if (this.migrationFault === 'after-backup-register') throw durableError('MIGRATION_FAULT', 'Injected migration interrupt after backup registration.');
         fs.renameSync(this.filename, backup); fs.chmodSync(backup, 0o600);
-        this.database.atomic(() => this.db.prepare('INSERT INTO retained_files VALUES(?,?,?,?,?,?,?)').run(effectDigest(backup), backup, 'legacy_migration_backup', null, null, 1, iso(this.database.now())));
         this.refresh();
       }
     } catch (error) { this.database?.close(); stateFileLock.release(this.filename); this.closed = true; throw error; }
+  }
+  #registerMigrationBackup(backup) {
+    const id = effectDigest(backup);
+    this.database.atomic(() => {
+      const existing = this.db.prepare('SELECT id, path, purpose, delete_on_forget FROM retained_files WHERE path=?').get(backup);
+      if (existing) {
+        if (existing.id !== id || existing.purpose !== 'legacy_migration_backup' || existing.delete_on_forget !== 1) {
+          throw durableError('MIGRATION_RETENTION', 'The migration backup could not be registered for Forget.');
+        }
+        return;
+      }
+      this.db.prepare('INSERT INTO retained_files VALUES(?,?,?,?,?,?,?)').run(id, backup, 'legacy_migration_backup', null, null, 1, iso(this.database.now()));
+    });
+  }
+  #recoverUnregisteredMigrationBackup() {
+    if (this.filename === this.databaseFilename) return;
+    const backup = `${this.filename}.migration-backup`;
+    if (fs.existsSync(this.filename) || !fs.existsSync(backup)) return;
+    if (this.database.get('legacy_import_complete') !== 'true') return;
+    const expected = this.database.get('legacy_import_sha256');
+    const bytes = readRegularFile(backup, { maxBytes: 64 * 1024 * 1024, mode: 0o600 });
+    if (expected && createHash('sha256').update(bytes).digest('hex') !== expected) {
+      throw durableError('MIGRATION_BACKUP_MISMATCH', 'The legacy migration backup failed its hash check. It was retained for review.');
+    }
+    this.#registerMigrationBackup(backup);
   }
   get state() {
     if (!this.#mutating && !this.closed && !this.db.inTransaction && (this.loadedSerial !== this.database.commitSerial || this.loadedRevision !== Number(this.database.get('state_revision', '0')))) this.refresh();
