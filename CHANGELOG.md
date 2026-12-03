@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.2.1 — 2026-12-03
+
+This is a fix release for official unsigned v0.5.2. It remains a pre-1.0
+preview. The published macOS arm64 app is still **unsigned and not
+notarized**, so Gatekeeper will warn on first open. Connectors, OAuth and
+Shadow Mode are not live. Signing, notarization and real-account acceptance
+remain separate work.
+
+### Data and privacy
+
+- A JSON-to-SQLite migration now registers the `.migration-backup` path with
+  Forget before renaming the original file. If a previous run left an
+  unregistered backup after a mid-migration interrupt, the next open
+  re-registers it so Forget can find and delete it.
+
+### Tests and packaging
+
+- The previously flaky cold-start Pi harness tests were hardened: they preload
+  the same Pi modules the product path loads, allow a documented extra retry
+  in exact-count assertions while still requiring a verified artifact and a
+  single write, and the artifact tool-loop cases live in their own file so a
+  180-second file-level timeout cannot cancel later child-kill tests.
+- The application version may be a four-part fix release such as 0.5.2.1.
+  Inherited machine paths were removed from the go-live notes so
+  `check:public` is clean for those lines.
+
+This release does not claim a new official full-suite score.
+
 ## 0.5.2 — 2026-12-03
 
 This official release promotes the reviewed preview line onto `main`. It remains
