@@ -263,3 +263,11 @@ export function recommendedMode(tasks) {
   const active = tasks.filter(task => !isFinished(task) && !task.control?.paused);
   return active.length >= 3 && active.some(task => task.management?.dependencies?.some(item => item.taskIds?.length > 1)) ? 'lanes' : null;
 }
+
+export function formatAttachmentBytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value < 1024) return `${Math.round(value)} B`;
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}

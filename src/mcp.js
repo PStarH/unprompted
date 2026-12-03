@@ -43,6 +43,30 @@ export function stdioEnvironment(defaults = {}, overrides = {}) {
 export const MCP_LIMITS = Object.freeze({ servers: 12, tools: 1024, exposedTools: 24, maxConcurrent: 4, timeoutMs: 15000, resultChars: 6000, configBytes: 128 * 1024, oauthBytes: 32 * 1024 });
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status, code: 'MCP_ERROR' });
+const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,80}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,80}$/i;
+const safeMimeType = value => MIME_TYPE.test(String(value || '')) ? String(value) : 'application/octet-stream';
+const encodedBytes = value => typeof value === 'string' ? Math.floor(value.replace(/=+$/, '').length * 3 / 4) : 0;
+
+/** Describe non-text tool content without retaining its bytes, a URL or any other provider detail. */
+function attachmentDescriptor(item) {
+  if (!object(item)) return null;
+  if (item.type === 'image' || item.type === 'audio') return { kind: item.type, mimeType: safeMimeType(item.mimeType), bytes: encodedBytes(item.data) };
+  if (item.type === 'resource') {
+    const resource = object(item.resource) ? item.resource : {};
+    return { kind: 'file', mimeType: safeMimeType(resource.mimeType || item.mimeType), bytes: encodedBytes(resource.blob) };
+  }
+  if (item.type === 'resource_link') return { kind: 'file', mimeType: safeMimeType(item.mimeType), bytes: 0 };
+  return null;
+}
+function resourceAttachment(item) {
+  return object(item) && typeof item.blob === 'string'
+    ? { kind: 'file', mimeType: safeMimeType(item.mimeType), bytes: encodedBytes(item.blob) } : null;
+}
+const attachmentNotice = attachments => {
+  const counts = new Map();
+  for (const item of attachments) counts.set(item.kind, (counts.get(item.kind) || 0) + 1);
+  return [...counts].map(([kind, count]) => `${count} ${kind}`).join(', ').slice(0, 500);
+};
 const validId = id => typeof id === 'string' && id === id.trim() && /^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,63}$/u.test(id) && !['constructor', 'prototype', '__proto__'].includes(id);
 const strings = (value, max = 64) => Array.isArray(value) && value.length <= max && value.every(item => typeof item === 'string' && item.length <= 4096 && !item.includes('\0'));
 const resourceId = uri => createHash('sha256').update(uri).digest('hex');
@@ -732,20 +756,28 @@ export class McpManager {
             if (this.inFlight >= MCP_LIMITS.maxConcurrent) throw fail('MCP read concurrency limit reached. Retry later.', 429);
             this.inFlight++;
             const startedAt = new Date().toISOString();
-            let status = 'failed', text = '', error = null;
+            let status = 'failed', text = '', error = null, attachments = [];
             try {
               const result = await runMcpToolDispatch(entry,{name:tool.name,args,isCurrent:check,beforeDispatch,write},()=>entry.client.callTool({ name: tool.name, arguments: args }, {
                 timeout: this.timeoutMs, maxTotalTimeout: this.timeoutMs, signal: AbortSignal.any([entry.controller.signal, ...(dispatchSignal instanceof AbortSignal ? [dispatchSignal] : [])])
               }));
               if (!isCurrent() || this.connections.get(serverId) !== entry || !entry.tools.includes(tool) || !this.allowed(serverId, this.configs[serverId] || { enabled: false }, tool)) throw fail('MCP task or connection changed during the call.', 409);
               if (result.isError) throw fail('MCP tool reported an error.');
-              // Text and structured data only. Never fetch returned image/resource URLs.
-              const contents = (result.content || []).filter(item => item.type === 'text').map(item => item.text).join('\n');
-              text = this.redact(result.structuredContent ? JSON.stringify({ content: contents, structuredContent: result.structuredContent }) : contents).slice(0, MCP_LIMITS.resultChars);
+              // Text and structured data only; attachment bytes and provider URLs are never retained or fetched.
+              const textItems = [];
+              for (const item of Array.isArray(result.content) ? result.content : []) {
+                if (item?.type === 'text' && typeof item.text === 'string') textItems.push(item.text);
+                else if (item?.type === 'resource' && typeof item.resource?.text === 'string') textItems.push(item.resource.text);
+                else { const descriptor = attachmentDescriptor(item); if (descriptor && attachments.length < 8) attachments.push(descriptor); }
+              }
+              const contents = textItems.join('\n');
+              const notice = attachments.length ? `Attachments returned: ${attachmentNotice(attachments)}.` : '';
+              const budget = Math.max(0, MCP_LIMITS.resultChars - (notice ? notice.length + 1 : 0));
+              text = this.redact(result.structuredContent ? JSON.stringify({ content: contents, structuredContent: result.structuredContent }) : contents).slice(0, budget);
               status = 'completed';
-              return { content: [{ type: 'text', text: text || '(No text content returned)' }], details: {} };
+              return { content: [{ type: 'text', text: [text || '(No text content returned)', notice].filter(Boolean).join('\n') }], details: {} };
             } catch (cause) { error = errorMessage(cause); throw fail(error, 502); }
-            finally { this.inFlight--; onCall({ id: randomUUID(), serverId, tool: tool.name, status, startedAt, finishedAt: new Date().toISOString(), ...(error ? { error } : { text }) }); }
+            finally { this.inFlight--; onCall({ id: randomUUID(), serverId, tool: tool.name, status, startedAt, finishedAt: new Date().toISOString(), ...(error ? { error } : { text, ...(attachments.length ? { attachments } : {}) }) }); }
             };
             if (write) {
               if (!taskId || typeof executeWrite !== 'function') throw fail('MCP actions require an authorized durable task.', 403);
@@ -770,17 +802,20 @@ export class McpManager {
             if (!object(args) || Object.keys(args).length) throw fail('Invalid MCP resource arguments.');
             if (this.inFlight >= MCP_LIMITS.maxConcurrent) throw fail('MCP read concurrency limit reached. Retry later.', 429);
             this.inFlight++;
-            const startedAt = new Date().toISOString(); let status = 'failed', text = '', error = null;
+            const startedAt = new Date().toISOString(); let status = 'failed', text = '', error = null, attachments = [];
             try {
               const result = await entry.client.readResource({ uri: resource.uri }, { timeout: this.timeoutMs, maxTotalTimeout: this.timeoutMs,
                 signal: AbortSignal.any([entry.controller.signal, ...(signal instanceof AbortSignal ? [signal] : [])]) });
               if (!current()) throw fail('MCP task or connection changed during the call.', 409);
               if (!Array.isArray(result.contents)) throw fail('MCP resource returned an invalid result.');
-              text = this.redact(result.contents.filter(item => typeof item.text === 'string').map(item => item.text).join('\n')).slice(0, MCP_LIMITS.resultChars);
+              attachments = result.contents.map(resourceAttachment).filter(Boolean).slice(0, 8);
+              const notice = attachments.length ? `Attachments returned: ${attachmentNotice(attachments)}.` : '';
+              const budget = Math.max(0, MCP_LIMITS.resultChars - (notice ? notice.length + 1 : 0));
+              text = this.redact(result.contents.filter(item => typeof item.text === 'string').map(item => item.text).join('\n')).slice(0, budget);
               status = 'completed';
-              return { content: [{ type: 'text', text: text || '(No text content returned)' }], details: {} };
+              return { content: [{ type: 'text', text: [text || '(No text content returned)', notice].filter(Boolean).join('\n') }], details: {} };
             } catch (cause) { error = errorMessage(cause); throw fail(error, 502); }
-            finally { this.inFlight--; onCall({ id: randomUUID(), serverId, tool: `resource:${id}`, status, startedAt, finishedAt: new Date().toISOString(), ...(error ? { error } : { text }) }); }
+            finally { this.inFlight--; onCall({ id: randomUUID(), serverId, tool: `resource:${id}`, status, startedAt, finishedAt: new Date().toISOString(), ...(error ? { error } : { text, ...(attachments.length ? { attachments } : {}) }) }); }
           } });
       }
     }

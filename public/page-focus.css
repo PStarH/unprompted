@@ -172,6 +172,11 @@
 #taskContextContent .detail-focus-navigation { margin-top:0; }
 #taskContextContent .ws-source-reference { margin:0 0 20px; padding:24px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
 #taskContextContent .ws-source-reference blockquote { margin:16px 0 0; padding:0; border:0; font-size:14px; line-height:1.75; overflow-wrap:anywhere; }
+#taskContextContent .ws-attachments { list-style:none; margin:16px 0 0; padding:0; display:grid; gap:8px; }
+#taskContextContent .ws-attachments li { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+#taskContextContent .ws-attachment-kind { font-size:13px; font-weight:600; }
+#taskContextContent .ws-attachments small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+#taskContextContent .ws-attachment-note { margin:8px 0 0; font-size:12px; }
 #taskContextContent .ws-source-reference h3 { font-size:18px; line-height:1.4; }
 #taskContextContent .ws-context-memories { margin-block:24px; }
 #taskContextContent .ws-context-memories article { padding:16px 0; border-bottom:1px solid var(--line); }

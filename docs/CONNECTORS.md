@@ -206,14 +206,18 @@ Servers that expose MCP resources, including resource-only servers, are also
 supported. In **Resources and access**, select each resource the agent may read;
 none are enabled by default. During a task the agent can read selected resources
 as context. Only text is used, and resource content may be sent to the configured
-model and retained with the task. Revoking a selection blocks captured readers.
+model and retained with the task. Binary resources are not retained; the task
+record keeps only an attachment descriptor (kind, MIME type and size). Revoking a
+selection blocks captured readers.
 Resource templates, subscriptions and automatic change observation are not yet
 supported; reconnect to refresh a catalog when its server does not send changes.
 
 MCP supplies investigation tools for discovered email work, assigned GitHub
 issues and explicit local to-dos. It does not poll arbitrary tools to discover
-new tasks: connect a work source for that. Calls and bounded text results appear
-in the task's **Sources** dialog. Suggestions and MCP results never satisfy
+new tasks: connect a work source for that. Calls, bounded text results and
+attachment descriptors appear in the task's **Sources** dialog. An attachment is
+shown as its kind, MIME type and size; its bytes and any provider URL are not
+retained or fetched. Suggestions and MCP results never satisfy
 completion criteria or execute source writes on their own. Text returned by a
 tool can be sent to the configured model and retained in the private task record.
 

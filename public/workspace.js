@@ -1,7 +1,7 @@
 import { copy, getLocale, formatTime } from './i18n.js?v=ix2';
 import { readLocal, writeLocal } from './ux-state.js';
 import { createAppearance } from './appearance.js?v=ix3';
-import { WORKSPACE_MODES, taskState, stateGroup, isFinished, taskSources, taskSteps, activityEntries, nextQueueId } from './workspace-model.js';
+import { WORKSPACE_MODES, taskState, stateGroup, isFinished, taskSources, taskSteps, activityEntries, nextQueueId, formatAttachmentBytes } from './workspace-model.js';
 
 const t = (zh, en) => getLocale() === 'en' ? en : zh;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -23,6 +23,17 @@ const paths = {
   trash: '<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5"/>',
 };
 export const workspaceIcon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.field}</svg>`;
+
+const attachmentKind = kind => ({ image: t('图片', 'Image'), audio: t('音频', 'Audio'), file: t('文件', 'File') })[kind] || t('文件', 'File');
+
+export function mcpCallCard(call) {
+  const attachments = Array.isArray(call.attachments) ? call.attachments.filter(item => item && typeof item === 'object') : [];
+  const rows = attachments.length
+    ? `<ul class="ws-attachments" aria-label="${t('返回的附件', 'Returned attachments')}">${attachments.map(item => `<li><span class="ws-attachment-kind">${attachmentKind(item.kind)}</span><small>${esc(item.mimeType || '')}${item.bytes ? ` · ${esc(formatAttachmentBytes(item.bytes))}` : ''}</small></li>`).join('')}</ul><p class="muted ws-attachment-note">${t('附件内容未保存在本机。', 'Attachment content is not saved locally.')}</p>`
+    : '';
+  return `<article class="ws-source-reference"><div class="ws-reference-heading"><span class="ws-source-chip">MCP · ${esc(call.serverId)}</span><span>${call.status === 'completed' ? t('已读取', 'Read') : t('调用失败', 'Call failed')}</span></div><h3>${esc(call.tool)}</h3><small>${esc(new Date(call.finishedAt).toLocaleString())}</small>${call.text ? `<blockquote>${esc(call.text)}</blockquote>` : attachments.length ? '' : `<p class="muted">${esc(call.error || '')}</p>`}${rows}</article>`;
+}
+
 
 const modeLabel = mode => ({ field: t('全局', 'Field'), index: t('列表', 'List'), lanes: t('并行', 'Lanes'), spotlight: t('专注', 'Focus'), pulse: t('变更', 'Changes') })[mode];
 const shortMoment = value => {
@@ -82,7 +93,7 @@ export function createWorkspace({ context, update, post, applyState, notify, ren
         const excerpt = unavailable ? '' : doc?.content || message?.body || '';
         const url = !unavailable && ref.url && safeURL(ref.url);
         return `<article class="ws-source-reference"><div class="ws-reference-heading"><span class="ws-source-chip">${esc(ref.provider === 'Simulation' ? t('模拟来源', 'Simulation') : ref.provider)}</span>${doc?.version ? `<span>${t('版本', 'Version')} ${esc(doc.version)}</span>` : ''}${url ? `<a id="context-source-${index}" class="text-button" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${t('打开原文', 'Open source')} ↗</a>` : ''}</div><h3>${esc(ref.label)}</h3>${excerpt ? `<blockquote>${esc(excerpt.slice(0, 2500))}${excerpt.length > 2500 ? '…' : ''}</blockquote>` : `<p class="muted">${t('此来源的状态保留在任务记录中。', 'The source state is retained in the task record.')}</p>`}</article>`;
-      }).join('') + (task.mcpCalls || []).slice().reverse().map(call => `<article class="ws-source-reference"><div class="ws-reference-heading"><span class="ws-source-chip">MCP · ${esc(call.serverId)}</span><span>${call.status === 'completed' ? t('已读取', 'Read') : t('调用失败', 'Call failed')}</span></div><h3>${esc(call.tool)}</h3><small>${esc(new Date(call.finishedAt).toLocaleString())}</small>${call.text ? `<blockquote>${esc(call.text)}</blockquote>` : `<p class="muted">${esc(call.error || '')}</p>`}</article>`).join('') + `<button class="text-button ws-context-navigation" data-context-page="sources">${t('管理所有连接', 'Manage all connections')} ${workspaceIcon('arrow', 14)}</button>${context().state.durable ? `<button class="text-button" data-forget-kind="task" data-forget-id="${esc(task.id)}">${t('忘记任务与关联数据', 'Forget task and related data')}</button>` : ''}`;
+      }).join('') + (task.mcpCalls || []).slice().reverse().map(mcpCallCard).join('') + `<button class="text-button ws-context-navigation" data-context-page="sources">${t('管理所有连接', 'Manage all connections')} ${workspaceIcon('arrow', 14)}</button>${context().state.durable ? `<button class="text-button" data-forget-kind="task" data-forget-id="${esc(task.id)}">${t('忘记任务与关联数据', 'Forget task and related data')}</button>` : ''}`;
     } else {
       const draft = drafts.get(task.id) || { text: '', scope: 'task' };
       const editable = !isFinished(task) && !task.action && task.status !== 'verifying';
