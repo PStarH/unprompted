@@ -174,6 +174,33 @@ test('section navigation in the local demo', async t => {
     await assertView(page, 'home');
   });
 
+  await t.test('a view transition timeout applies the view before a late callback', async () => {
+    await openHash('#home');
+    const callback = await page.evaluateHandle(() => {
+      const start = document.startViewTransition;
+      let pendingUpdate;
+      document.startViewTransition = update => {
+        pendingUpdate = update;
+        const timeout = new DOMException('DOM update timed out', 'TimeoutError');
+        return {
+          ready: Promise.reject(timeout),
+          updateCallbackDone: Promise.reject(timeout),
+          finished: Promise.reject(timeout),
+        };
+      };
+      try {
+        document.querySelector('[data-view="memory"]').click();
+      } finally {
+        document.startViewTransition = start;
+      }
+      return pendingUpdate;
+    });
+    await assertView(page, 'memory');
+    await callback.evaluate(update => update());
+    await callback.dispose();
+    await assertView(page, 'memory');
+  });
+
   assert.deepEqual(errors, []);
   assert.deepEqual(writes, []);
   assert.deepEqual(external, []);

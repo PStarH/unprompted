@@ -1608,8 +1608,10 @@ function setView(name, navigate = true, focusTarget = null) {
   const updateId = ++viewUpdateId;
   const sourceHash = location.hash;
   const changed = name !== currentView;
+  let applied = false;
   const apply = () => {
-    if (updateId !== viewUpdateId || sourceHash !== location.hash) return;
+    if (applied || updateId !== viewUpdateId || sourceHash !== location.hash) return;
+    applied = true;
     if (changed) viewScrollPositions.set(currentView, window.scrollY);
     for (const key of Object.keys(viewNames)) {
       const view = byId('view' + key[0].toUpperCase() + key.slice(1));
@@ -1632,7 +1634,12 @@ function setView(name, navigate = true, focusTarget = null) {
     if (navigate && location.hash !== `#${name}`) location.hash = name;
   };
   if (changed && typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    document.startViewTransition(apply);
+    const update = () => {
+      try { apply(); }
+      catch (error) { reportError(error); }
+    };
+    const { ready, updateCallbackDone, finished } = document.startViewTransition(update);
+    void Promise.all([ready, updateCallbackDone, finished]).catch(update);
   } else apply();
 }
 
