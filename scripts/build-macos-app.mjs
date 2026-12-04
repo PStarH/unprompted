@@ -15,9 +15,10 @@ import { copyApplicationTree, copyDependencyTree } from './bundle-files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NODE_VERSION = 'v22.23.4';
-const ARCH_MAP = { arm64: 'arm64', x64: 'x64' };
-const arch = ARCH_MAP[process.arch];
-if (process.platform !== 'darwin' || !arch) {
+const MACH_O_ARCHITECTURES = { arm64: 'arm64', x64: 'x86_64' };
+const arch = process.arch;
+const expectedMachOArchitecture = MACH_O_ARCHITECTURES[arch];
+if (process.platform !== 'darwin' || !expectedMachOArchitecture) {
   throw new Error(`The local app builder needs macOS arm64 or x64; found ${process.platform}/${process.arch}.`);
 }
 const applicationVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -115,7 +116,7 @@ try {
   const nodeVersion = run(nodePath, ['--version']).trim();
   if (nodeVersion !== NODE_VERSION) throw new Error(`Packaged Node reported ${nodeVersion}, expected ${NODE_VERSION}.`);
   const binaryArchitectures = run('lipo', ['-archs', nodePath]).trim().split(/\s+/);
-  if (!binaryArchitectures.includes(arch)) throw new Error(`Packaged Node does not contain the expected ${arch} architecture.`);
+  if (!binaryArchitectures.includes(expectedMachOArchitecture)) throw new Error(`Packaged Node does not contain the expected ${expectedMachOArchitecture} architecture.`);
   const dependencies = dependencyList(nodePath);
   assertSystemDependencies(dependencies);
 
