@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { once } from 'node:events';
 import { createHmac } from 'node:crypto';
 import { startConnectedFixture } from '../fixtures/connected-workspace.mjs';
+import { fixtureFetch, fixturePost } from './fixture-server.mjs';
 import { createRelayServer } from '../../src/realtime/relay-server.js';
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const output = process.env.UNPROMPTED_BROWSER_OUTPUT || 'outputs/realtime-setup';
@@ -16,24 +17,24 @@ const browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_
 let relay, page;
 const timings = {}, errors = [];
 try {
-  const post = (url, data) => fetch(fixture.base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-  const connected = await post('/api/setup/connections/todoist/authorize', { token: 'personal_fixture_token', observe: false });
+  const connected = await fixturePost(fixture.base, '/api/setup/connections/todoist/authorize', { token: 'personal_fixture_token', observe: false });
   assert.equal(connected.status, 200);
-  let setup = await (await fetch(fixture.base + '/api/setup')).json();
+  const readSetup = async () => (await fixtureFetch(fixture.base, '/api/setup')).json();
+  let setup = await readSetup();
   const binding = setup.realtime.accounts.find(a => a.connector === 'todoist').binding;
   relay = createRelayServer({ config: { token, managementToken, routes: { [routeId]: { provider: 'todoist', binding, secret, match: { userId: 'todoist-a' } } } } });
   relay.listen(0, '127.0.0.1'); await once(relay, 'listening');
   const url = `http://127.0.0.1:${relay.address().port}`;
   page = await browser.newPage({ viewport: { width: 1365, height: 900 }, locale: 'zh-CN', reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#sources', { waitUntil: 'domcontentloaded' });
+  await page.goto(fixture.bootstrapUrl + '#sources', { waitUntil: 'domcontentloaded' });
   await page.getByRole('tab', { name: '实时通知', exact: true }).click();
   const panel = page.locator('#realtimeContent'), form = panel.locator('[data-realtime-form="relay"]');
   await form.locator('[name="url"]').fill(url);
   await form.locator('[name="token"]').fill('incorrect-fixture-key-with-sufficient-length');
   await form.getByRole('button', { name: '检测并连接', exact: true }).click();
   await panel.locator('.realtime-feedback').filter({ hasText: '服务器拒绝' }).waitFor();
-  assert.equal((await (await fetch(fixture.base + '/api/setup')).json()).realtime.relay.configured, false);
+  assert.equal((await readSetup()).realtime.relay.configured, false);
 
   const start = performance.now();
   await form.locator('[name="token"]').fill(token);
@@ -41,7 +42,7 @@ try {
   await panel.locator('.realtime-feedback').filter({ hasText: '已连接并立即生效' }).waitFor();
   timings.connectMs = Math.round(performance.now() - start);
   assert.equal(await form.locator('[name="token"]').inputValue(), '');
-  setup = await (await fetch(fixture.base + '/api/setup')).json();
+  setup = await readSetup();
   assert.equal(setup.monitoring.enabled, true);
   assert.deepEqual(setup.realtime.relay.sources, ['todoist']);
   assert.ok(!JSON.stringify(setup).includes(token));
@@ -58,7 +59,7 @@ try {
 
   await panel.locator('[data-realtime-disconnect="relay"]').click();
   await panel.locator('.realtime-feedback').filter({ hasText: '通知连接已断开' }).waitFor();
-  setup = await (await fetch(fixture.base + '/api/setup')).json();
+  setup = await readSetup();
   assert.equal(setup.connections.todoist.connected, true);
   assert.equal(setup.realtime.relay.configured, false);
 
@@ -74,7 +75,7 @@ try {
   await providerForm.locator('[name="signingSecret"]').fill(secret);
   await providerForm.getByRole('button', { name: '保存订阅设置', exact: true }).click();
   await panel.locator('.realtime-feedback').filter({ hasText: '订阅设置已保存' }).waitFor();
-  setup = await (await fetch(fixture.base + '/api/setup')).json();
+  setup = await readSetup();
   assert.equal(setup.realtime.providers.find(p => p.connector === 'todoist').enabled, true);
   assert.ok(!JSON.stringify(setup).includes(secret));
   assert.ok(!JSON.stringify(setup).includes(managementToken));

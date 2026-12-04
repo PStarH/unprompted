@@ -1,3 +1,5 @@
+import { requestHeaders } from './request-headers.js';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const names = { google: 'Google Workspace', microsoft: 'Outlook', slack: 'Slack', github: 'GitHub', notion: 'Notion', todoist: 'Todoist', local_files: 'Local files', apple_notes: 'Apple Notes', apple_reminders: 'Apple Reminders' };
 
@@ -75,7 +77,7 @@ export function createRealtimePanel({ state, update, refresh, text }) {
     if (busy) return;
     busy = true; notice = ''; failed = false; render();
     try {
-      const response = await fetch(`/api/setup/realtime/${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+      const response = await fetch(`/api/setup/realtime/${endpoint}`, { method: 'POST', headers: requestHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(input) });
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(), { code: result.code });
       document.querySelectorAll('#realtimeContent input[type="password"], #realtimeContent input[type="file"]').forEach(input => { input.value = ''; });

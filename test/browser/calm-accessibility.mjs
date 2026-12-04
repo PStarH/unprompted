@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = await startFixtureServer({ ruleDemo: false, root: process.env.UNPROMPTED_CALM_FIXTURE_ROOT || null });
@@ -11,11 +11,11 @@ const checks = [], errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 }, reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
-  const policy = await page.request.post(fixture.base + '/api/experiences/attention-policy', { data: {
+  const policy = await fixturePost(fixture.base, '/api/experiences/attention-policy', {
     maxInteractivePerHour: 100, minIntervalMs: 86400000, quietHours: { startHour: 22, endHour: 8, timeZone: 'UTC' }
-  } });
-  assert.equal(policy.ok(), true);
-  await page.goto(fixture.base);
+  });
+  assert.equal(policy.status, 200);
+  await page.goto(fixture.bootstrapUrl);
   await page.locator('#calmFocusToggle').waitFor();
   await page.selectOption('#languageSelect', 'en');
   assert.match(await page.locator('#calmFocusToggle').innerText(), /Focus/);

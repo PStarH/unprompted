@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = await startFixtureServer();
@@ -36,8 +36,8 @@ try {
   const taskId = (await (await page.request.get(fixture.base + '/api/state')).json()).tasks[0].id;
   await form.locator('[name="accent"]').fill('#879E72');
   await form.locator('[name="accent"]').focus();
-  const before = await page.request.post(`${fixture.base}/api/tasks/${encodeURIComponent(taskId)}/pause`, { data: {} });
-  assert.equal(before.ok(), true);
+  const before = await fixturePost(fixture.base, `/api/tasks/${encodeURIComponent(taskId)}/pause`, {});
+  assert.equal(before.status, 200);
   await page.waitForFunction(() => document.querySelector('#taskContent [data-state="paused_by_user"]'));
   assert.equal(await form.locator('[name="accent"]').inputValue(), '#879E72');
   assert.equal(await form.locator('[name="accent"]').evaluate(input => document.activeElement === input), true);

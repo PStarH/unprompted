@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const fixture = await startFixtureServer({ demo: true, serverEnv: { UNPROMPTED_DEMO_MEMORY_COUNT: '100' } });
@@ -22,6 +22,9 @@ try {
   assert.equal(await page.locator('[data-open-first-decision], [data-record-toggle]').count(), 0);
   assert.doesNotMatch(await page.locator('#agentStatus').innerText(), /处理这件|查看记录|收起记录/);
   const log = page.locator('#homeAmbient [data-go="activity"]');
+  await log.waitFor({ state: 'attached' });
+  assert.equal(await log.isVisible(), false);
+  await page.locator('#calmAmbientToggle').click();
   await log.waitFor();
   assert.equal(await log.evaluate(node => Boolean(node.closest('h3'))), false);
   assert.notEqual(await log.evaluate(node => getComputedStyle(node).fontSize), '11px');
@@ -66,7 +69,7 @@ try {
   assert.equal(await page.locator('#taskStatusFilter').inputValue(), 'working');
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);
   await page.locator('#taskStatusFilter').evaluate(node => { node.value = 'all'; node.dispatchEvent(new Event('change', { bubbles: true })); });
-  await page.goto(fixture.bootstrapUrl + '#attention');
+  await page.goto(fixture.base + '/#attention');
   await page.waitForFunction(() => document.querySelector('#taskStatusFilter')?.value === 'attention');
   assert.equal(await page.locator('#viewAttention').count(), 0);
   assert.equal(await page.locator('#taskContent .ws-inspector').count(), 0);
@@ -87,7 +90,8 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.ws-detail-drawer').count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement.dataset.selectTask), taskId);
-  await page.request.post(`${fixture.base}/api/tasks/${encodeURIComponent(taskId)}/pause`, { data: {} });
+  const paused = await fixturePost(fixture.base, `/api/tasks/${encodeURIComponent(taskId)}/pause`, {});
+  assert.equal(paused.status, 200, await paused.text());
   await page.waitForFunction(id => document.querySelector(`[data-task-card="${CSS.escape(id)}"]`)?.dataset.state === 'paused_by_user', taskId);
   assert.equal(await page.locator('.ws-detail-drawer').count(), 0);
   await page.locator('#taskContent [data-select-task]').first().click();
@@ -154,7 +158,5 @@ try {
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks, errors, output }, null, 2));
 } finally {
-  for (const context of browser.contexts()) await context.close();
-  await browser.close();
-  await fixture.close();
+  await Promise.all([browser.close(), fixture.close()]);
 }

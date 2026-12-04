@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 import { reply } from '../fixtures/mcp-server.mjs';
 
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
@@ -62,8 +62,8 @@ try {
   await writeTool.check();
   await page.waitForFunction(() => document.querySelector('[data-mcp-server="work-tools"] [data-mcp-tool="write_item"]')?.checked && !document.querySelector('[data-mcp-server="work-tools"] [data-mcp-tool="write_item"]').disabled);
   assert.equal((await (await page.request.get(fixture.base + '/api/mcp')).json()).servers[0].tools.find(tool => tool.name === 'write_item').allowed, true);
-  const fundsResponse = await page.request.post(fixture.base+'/api/autonomy',{data:{mode:'time',durationMinutes:30,money:{currency:'USD',capMicros:1000000,durationMinutes:20,confirmed:true}}});
-  assert.equal(fundsResponse.status(),200,await fundsResponse.text());
+  const fundsResponse = await fixturePost(fixture.base, '/api/autonomy', { mode: 'time', durationMinutes: 30, money: { currency: 'USD', capMicros: 1000000, durationMinutes: 20, confirmed: true } });
+  assert.equal(fundsResponse.status, 200);
   const wallet=(await fundsResponse.json()).grant.moneyBudget.grantId;
   const fundsDetail=server.locator('details[data-preserve="mcp-money-work-tools-lookup"]');
   await fundsDetail.locator(':scope > summary').click();

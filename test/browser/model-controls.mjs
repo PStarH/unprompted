@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 import { SqliteStore } from '../../src/durable/store.js';
 
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
@@ -21,7 +21,7 @@ try {
   browser = await chromium.launch({ channel: process.env.UNPROMPTED_BROWSER_CHANNEL || undefined, headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(fixture.base + '/#preferences');
+  await page.goto(fixture.bootstrapUrl + '#preferences');
   await page.locator('#languageSelect').selectOption('en');
   const panel = page.locator('.model-budget-controls');
   await panel.locator(':scope > summary').click();
@@ -93,10 +93,10 @@ try {
   assert.equal((await get('/api/setup')).model.active, false);
   checks.push('explicit four-rate free pricing is confirmed independently and never activates a model');
   const currentControls = await get('/api/model-controls');
-  const concurrent = await page.request.post(fixture.base + '/api/model-controls/price-profile', { headers: { 'x-unprompted-model-workspace': currentControls.workspaceToken }, data: {
+  const concurrent = await fixturePost(fixture.base, '/api/model-controls/price-profile', {
     connection: { baseUrl: 'https://provider.example.test/v1', model: 'large-model', protocol: 'chat-completions' }, currency: 'USD', revision: 2, rates: { input: 1000000, output: 0, cacheRead: 0, cacheWrite: 0 }, expectedVersion: priced.profile.version, confirmed: true
-  } });
-  assert.equal(concurrent.status(), 200, await concurrent.text());
+  }, { headers: { 'x-unprompted-model-workspace': currentControls.workspaceToken } });
+  assert.equal(concurrent.status, 200);
   const conflictResponse = page.waitForResponse(r => r.url().endsWith('/api/model-controls/price-profile') && r.request().method() === 'POST');
   await price.locator('[type=submit]').click();
   assert.equal((await conflictResponse).status(), 409);

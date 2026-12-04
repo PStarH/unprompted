@@ -1,3 +1,5 @@
+import { requestHeaders } from './request-headers.js';
+
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const currencies = ['USD','CNY','EUR'];
 const rates = ['input','output','cacheRead','cacheWrite'];
@@ -67,7 +69,11 @@ export function routingMeasurementsMarkup(summary, language = locale) {
   ${failures ? `<p class="setup-note">${label('观测写入失败，部分统计可能缺失','Observation writes failed; some statistics may be missing')}: ${escape(failures)}${status.lastFailure ? ` · ${escape(status.lastFailure.code)} · ${escape(status.lastFailure.at)}` : ''}</p>` : ''}</details>`;
 }
 async function request(path, body) {
-  const response = await fetch(path, body === undefined ? {} : { method:'POST', headers:{ 'content-type':'application/json', ...(cached?.workspaceToken ? { 'x-unprompted-model-workspace':cached.workspaceToken } : {}) }, body:JSON.stringify(body) });
+  const response = await fetch(path, body === undefined ? {} : {
+    method: 'POST',
+    headers: requestHeaders({ 'content-type': 'application/json', ...(cached?.workspaceToken ? { 'x-unprompted-model-workspace': cached.workspaceToken } : {}) }),
+    body: JSON.stringify(body)
+  });
   const value = await response.json();
   if (!response.ok) throw Object.assign(new Error(value.error || t('设置未保存，请重试。','Settings were not saved. Try again.')), value);
   return value;

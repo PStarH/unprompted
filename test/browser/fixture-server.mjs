@@ -31,6 +31,12 @@ export async function fixtureFetch(base, route, options = {}) {
   return fetch(`${base}${route}`, { ...options, headers });
 }
 
+export function fixturePost(base, route, data, { headers } = {}) {
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set('content-type', 'application/json');
+  return fixtureFetch(base, route, { method: 'POST', headers: requestHeaders, body: JSON.stringify(data) });
+}
+
 export async function startFixtureServer({ demo = false, desktop = false, ruleDemo = true, root: suppliedRoot = null, nodeArgs = [], serverEnv = {}, directory: suppliedDirectory = null } = {}) {
   const root = suppliedRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const directory = suppliedDirectory || fs.mkdtempSync(path.join(os.tmpdir(), 'unprompted-browser-'));

@@ -660,7 +660,7 @@ html.booting #mainContent { visibility:hidden; animation:boot-reveal 0s linear 4
 #viewHome .ambient-col h3 { color:var(--muted) !important; font-size:10px !important; font-weight:500 !important; }
 #viewHome :is(.ambient-sources li,.ambient-recent li,.ambient-sources small,.ambient-recent time) { color:var(--muted); font-size:11px; }
 #viewHome .ambient-memory strong { color:var(--ink); font-size:22px; font-weight:500; }
-#viewHome .ambient-log { min-height:30px; margin-top:5px; color:var(--muted); font-size:11px; font-weight:450; }
+#viewHome .ambient-log { min-height:30px; margin-top:5px; color:var(--muted); font-weight:450; }
 
 @media (max-width:900px) {
   #viewHome .agent-status { flex-basis:calc(100% - 130px); }

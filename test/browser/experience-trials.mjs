@@ -6,7 +6,7 @@ import { DurableDatabase, iso } from '../../src/durable/database.js';
 import { DurableJobs } from '../../src/durable/jobs.js';
 import { ExperienceService } from '../../src/durable/experience.js';
 import { TRIAL_FIXTURE_VERSION } from '../../src/durable/experience-trial-fixtures.js';
-import { startFixtureServer } from './fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './fixture-server.mjs';
 
 // Central browser slot only: this flow is written for the single heavy browser
 // run approved by the root agent. It is not executed from a worker worktree.
@@ -46,7 +46,7 @@ try {
     await page.waitForFunction(id => document.querySelector(`details[data-experience-eval="${id}"]`)?.open === true, id);
     return element;
   }
-  await page.goto(fixture.base + '/#memory');
+  await page.goto(fixture.bootstrapUrl + '#memory');
   await page.locator('#languageSelect').selectOption('en');
   await page.locator('#viewMemory .page-focus-nav [role="tab"]').filter({ hasText: 'Rules & experience' }).click();
   const card = page.locator('#experienceContent article').filter({ hasText: 'Use a digest for this project.' });
@@ -164,8 +164,8 @@ try {
 
   await page.locator(`[data-experience-evaluate="${notification.id}"][data-version="3"]`).click();
   await page.waitForFunction(id => document.querySelector(`#experienceContent [data-experience-evaluate="${id}"]`)?.closest('article')?.innerText.includes('Passed'), notification.id);
-  const externalAdoption = await page.request.post(`${fixture.base}/api/experiences/${notification.id}/adopt`, { data: { expectedRevision: 3 } });
-  assert.equal(externalAdoption.status(), 200);
+  const externalAdoption = await fixturePost(fixture.base, `/api/experiences/${notification.id}/adopt`, { expectedRevision: 3 });
+  assert.equal(externalAdoption.status, 200);
   // Bind the stale click to its own 409 and error toast; an earlier toast can
   // still be visible, so visibility alone proves nothing.
   const staleEvaluate = page.waitForResponse(response => response.url() === `${fixture.base}/api/experiences/${notification.id}/evaluate`
@@ -208,9 +208,9 @@ try {
   await conflictForm.waitFor();
   const externalCases = [{ id: 'external-v3', scope: [{ type: 'project', key: 'A' }], features: {},
     expected: { applies: true, winner: 'candidate', effect: { type: 'notification_behavior', mode: 'digest' } } }];
-  const externalSave = await page.request.post(`${fixture.base}/api/experiences/${notification.id}/cases`,
-    { data: { expectedRevision: 4, expectedCaseSetVersion: 2, cases: externalCases } });
-  assert.equal(externalSave.status(), 200);
+  const externalSave = await fixturePost(fixture.base, `/api/experiences/${notification.id}/cases`,
+    { expectedRevision: 4, expectedCaseSetVersion: 2, cases: externalCases });
+  assert.equal(externalSave.status, 200);
   await conflictForm.locator('select[name="scopeType"]').selectOption('project');
   await conflictForm.locator('input[name="scopeKey"]').fill('A');
   await conflictForm.locator('select[name="applies"]').selectOption('true');

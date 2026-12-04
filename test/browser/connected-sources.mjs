@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startConnectedFixture } from '../fixtures/connected-workspace.mjs';
+import { fixturePost } from './fixture-server.mjs';
 const { chromium } = await import(process.env.UNPROMPTED_PLAYWRIGHT_MODULE || 'playwright');
 const output = process.env.UNPROMPTED_BROWSER_OUTPUT || 'outputs/connectors-validation';
 fs.mkdirSync(output, { recursive: true });
@@ -123,8 +124,8 @@ try {
   assert.equal(grants.enabled, true);
   assert.equal((await (await page.request.get(fixture.base + '/api/setup')).json()).connections.github.readOnly, false);
   assert.ok(grants.grants.some(grant => grant.connectorId === 'github' && grant.pathPrefix === '/repos/team/project' && grant.status === 'active'));
-  const fundsResponse = await page.request.post(fixture.base + '/api/autonomy', { data: { mode: 'time', durationMinutes: 30, money: { currency: 'USD', capMicros: 2000000, durationMinutes: 20, confirmed: true } } });
-  assert.equal(fundsResponse.status(), 200, await fundsResponse.text());
+  const fundsResponse = await fixturePost(fixture.base, '/api/autonomy', { mode: 'time', durationMinutes: 30, money: { currency: 'USD', capMicros: 2000000, durationMinutes: 20, confirmed: true } });
+  assert.equal(fundsResponse.status, 200);
   const allowanceId = (await fundsResponse.json()).grant.moneyBudget.grantId;
   await page.locator('[data-revoke-platform-grant]').click();
   await page.waitForFunction(() => !document.querySelector('[data-revoke-platform-grant]'));

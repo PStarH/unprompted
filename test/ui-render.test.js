@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { visibleAttentionItems } from '../public/ux-state.js';
 import { taskState, stateGroup, workspaceConnections, terminalAttentionClose } from '../public/workspace-model.js';
-import { copy as localizedCopy, ui as localizedUi, setLocale } from '../public/i18n.js';
+import { copy as localizedCopy, ui as localizedUi, setLocale } from '../public/i18n.js?v=ix2';
+import { renderActivityRecord } from '../public/activity-record.js';
 
 /**
  * Rendering of the strategy layer's stop decisions.
@@ -324,16 +325,18 @@ test('a stale user-edited draft remains visible for explicit review without an a
 
 test('first-use empty states follow the selected language across overview, activity, context and agreements', () => {
   const cases = [
-    ['renderEvents', []], ['renderHistory', []],
     ['renderContext', { documents: [], runs: [] }],
     ['renderGrants', { calibrations: [] }], ['renderConnectors', undefined]
-  ];
+  ].map(([name, input]) => {
+    const render = new Function('copy', 'ui', 'runtime', 'escapeHtml', `${extractRawFunction(name)}\nreturn ${name};`)(localizedCopy, localizedUi, null, escapeHtml);
+    return [name, () => render(input)];
+  });
+  cases.push(['renderActivityRecord', () => renderActivityRecord({ events: [], history: [] }, escapeHtml)]);
   try {
     for (const locale of ['en', 'zh-CN']) {
       setLocale(locale);
-      for (const [name, input] of cases) {
-        const render = new Function('copy', 'ui', 'runtime', 'escapeHtml', `${extractRawFunction(name)}\nreturn ${name};`)(localizedCopy, localizedUi, null, escapeHtml);
-        const html = render(input);
+      for (const [name, render] of cases) {
+        const html = render();
         if (locale === 'en') assert.doesNotMatch(html, /\p{Script=Han}/u, name);
         else assert.match(html, /\p{Script=Han}/u, name);
       }
