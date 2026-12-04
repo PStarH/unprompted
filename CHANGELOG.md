@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.2.2 — 2026-12-04
+
+This is a fix release for official unsigned v0.5.2.1. It remains a pre-1.0
+preview. The published macOS arm64 app is still **unsigned and not
+notarized**, so Gatekeeper will warn on first open. Connectors, OAuth and
+Shadow Mode are not live. Signing, notarization and real-account acceptance
+remain separate work.
+
+### Navigation and runtime
+
+- If a browser view transition fails or is skipped, navigation now still
+  applies the requested section, and applies it only once.
+- The Pi SDK is loaded only after a request is admitted, instead of being
+  preloaded in the background when the runtime starts.
+- Browser requests from the realtime setup panel now include the local CSRF
+  header.
+
+### Packaging
+
+- The macOS app builder checks an Intel Node binary by its Mach-O
+  architecture name (`x86_64`).
+
+### Tests
+
+- Hosted CI on this line (commit `fccc6a3`) passed all 11 jobs, including
+  First-run and interaction contracts, Tests and evaluations (20) and (22),
+  and the unsigned local package jobs on arm64 and Intel.
+
+This release does not claim a new official full-suite score.
+
 ## 0.5.2.1 — 2026-12-03
 
 This is a fix release for official unsigned v0.5.2. It remains a pre-1.0

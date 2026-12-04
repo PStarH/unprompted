@@ -1,9 +1,39 @@
 ---
 title: Changelog
-description: What shipped in the current preview, version 0.5.2.1.
+description: What shipped in the current preview, version 0.5.2.2.
 ---
 
-This is a pre-1.0 preview. The notes below summarize official version 0.5.2.1, then 0.5.2, then 0.5.1, which merged the tagged 0.4.0 line with the 0.5.0 candidate, and the published 0.3.0 release, dated 2026-10-28. The full text is the repository [changelog](https://github.com/PStarH/unprompted/blob/main/CHANGELOG.md).
+This is a pre-1.0 preview. The notes below summarize official version 0.5.2.2, then 0.5.2.1, then 0.5.2, then 0.5.1, which merged the tagged 0.4.0 line with the 0.5.0 candidate, and the published 0.3.0 release, dated 2026-10-28. The full text is the repository [changelog](https://github.com/PStarH/unprompted/blob/main/CHANGELOG.md).
+
+## 0.5.2.2 — 2026-12-04
+
+This is a fix release for official unsigned v0.5.2.1. It remains a pre-1.0
+preview. The published macOS arm64 app is still **unsigned and not
+notarized**, so Gatekeeper will warn on first open. Connectors, OAuth and
+Shadow Mode are not live. Signing, notarization and real-account acceptance
+remain separate work.
+
+### Navigation and runtime
+
+- If a browser view transition fails or is skipped, navigation now still
+  applies the requested section, and applies it only once.
+- The Pi SDK is loaded only after a request is admitted, instead of being
+  preloaded in the background when the runtime starts.
+- Browser requests from the realtime setup panel now include the local CSRF
+  header.
+
+### Packaging
+
+- The macOS app builder checks an Intel Node binary by its Mach-O
+  architecture name (`x86_64`).
+
+### Tests
+
+- Hosted CI on this line (commit `fccc6a3`) passed all 11 jobs, including
+  First-run and interaction contracts, Tests and evaluations (20) and (22),
+  and the unsigned local package jobs on arm64 and Intel.
+
+This release does not claim a new official full-suite score.
 
 ## 0.5.2.1 — 2026-12-03
 

@@ -89,7 +89,7 @@ focus or interrupt typing.
 
 ## Quick start
 
-Version **0.5.2.1** runs as a self-hosted web application on macOS and Windows (Linux can also run the Node service). No desktop app, Docker or paid hosting is required. Install Node.js 22 or newer, then run the commands below in Terminal or Windows PowerShell. Installation, local persistence and browser startup are covered by hosted Windows CI; real Windows runtime acceptance is pending, and Apple sources require macOS.
+Version **0.5.2.2** runs as a self-hosted web application on macOS and Windows (Linux can also run the Node service). No desktop app, Docker or paid hosting is required. Install Node.js 22 or newer, then run the commands below in Terminal or Windows PowerShell. Installation, local persistence and browser startup are covered by hosted Windows CI; real Windows runtime acceptance is pending, and Apple sources require macOS.
 
 **Try it without any account:**
 
@@ -125,14 +125,14 @@ emails, documents and work it found, and an empty result stays empty. **Normal
 startup never plays a sample or invents tasks.**
 
 <details>
-<summary><strong>Official unsigned macOS app (0.5.2.1, Apple silicon)</strong></summary>
+<summary><strong>Official unsigned macOS app (0.5.2.2, Apple silicon)</strong></summary>
 
-Download `Unprompted-0.5.2.1-macos-arm64-unsigned.zip` from the
-[v0.5.2.1 release](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.1)
-(55,451,814 bytes). Check the SHA-256:
+Download `Unprompted-0.5.2.2-macos-arm64-unsigned.zip` from the
+[v0.5.2.2 release](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.2)
+(55,458,011 bytes). Check the SHA-256:
 
 ```
-1ac37b1b234d019ec2bb36738a81a9d18e58d0c31aee0ee6ee6a189f6ec6a306
+3757740e09fb48cb0466d9228b442ee4afafe7d4936dfe0635844e7d78060722
 ```
 
 Unzip and move `Unprompted.app` to `/Applications`. The app is unsigned and not

@@ -67,7 +67,7 @@ Unprompted 是在后台分担工作的 Agent：留意你授权的来源，发现
 
 ## 快速开始
 
-**0.5.2.1 使用自托管网页版**，面向 macOS 与 Windows，也可在 Linux 运行 Node 服务。不需要 App、Docker 或付费服务器。安装 Node.js 22 或更新版本后，在终端或 Windows PowerShell 执行以下命令。Windows 的依赖安装、本地数据恢复与浏览器首次启动已有托管 CI 验收；Windows 运行验收仍待完成；Apple 来源仅支持 macOS。
+**0.5.2.2 使用自托管网页版**，面向 macOS 与 Windows，也可在 Linux 运行 Node 服务。不需要 App、Docker 或付费服务器。安装 Node.js 22 或更新版本后，在终端或 Windows PowerShell 执行以下命令。Windows 的依赖安装、本地数据恢复与浏览器首次启动已有托管 CI 验收；Windows 运行验收仍待完成；Apple 来源仅支持 macOS。
 
 **不需要任何账号即可体验：**
 
@@ -96,13 +96,13 @@ npm run demo
 **正常启动不会播放样例或生成虚构任务。**
 
 <details>
-<summary><strong>官方未签名 macOS 应用（0.5.2.1，Apple 芯片）</strong></summary>
+<summary><strong>官方未签名 macOS 应用（0.5.2.2，Apple 芯片）</strong></summary>
 
-从 [v0.5.2.1 发布页](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.1)
-下载 `Unprompted-0.5.2.1-macos-arm64-unsigned.zip`（55,451,814 字节），并用以下 SHA-256 校验：
+从 [v0.5.2.2 发布页](https://github.com/PStarH/unprompted/releases/tag/v0.5.2.2)
+下载 `Unprompted-0.5.2.2-macos-arm64-unsigned.zip`（55,458,011 字节），并用以下 SHA-256 校验：
 
 ```
-1ac37b1b234d019ec2bb36738a81a9d18e58d0c31aee0ee6ee6a189f6ec6a306
+3757740e09fb48cb0466d9228b442ee4afafe7d4936dfe0635844e7d78060722
 ```
 
 解压后把 `Unprompted.app` 移到 `/Applications`。应用未签名、未经 Apple 公证，
