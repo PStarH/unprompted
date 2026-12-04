@@ -502,15 +502,17 @@ const unavailablePiSdk = async () => { throw new Error('The Pi SDK is unavailabl
 piTest('Pi refuses a configured token budget instead of bypassing accounting', async t => {
   const { budget } = fixture(t);
   budget.setLimit({ scope: 'workspace', tokens: 100000 });
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-1', { scope: 'workspace' }),
     error => { assert.equal(error.code, 'TOKEN_BUDGET_UNSUPPORTED_HARNESS'); return true; }
   );
+  assert.equal(loadSdk.mock.callCount(), 0);
   assert.equal(reasoner.runSummary('pi-1'), null, 'a configured limit blocks admission to the Pi run');
   assert.equal(reasoner.status().calls, 0);
 });
@@ -518,15 +520,17 @@ piTest('Pi refuses a configured token budget instead of bypassing accounting', a
 piTest('a zero limit is still a configured limit and is refused for Pi', async t => {
   const { budget } = fixture(t);
   budget.setLimit({ scope: 'workspace', tokens: 0 });
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-zero', { scope: 'workspace' }),
     error => { assert.equal(error.code, 'TOKEN_BUDGET_UNSUPPORTED_HARNESS'); return true; }
   );
+  assert.equal(loadSdk.mock.callCount(), 0);
   assert.equal(reasoner.runSummary('pi-zero'), null);
   assert.equal(reasoner.status().calls, 0);
 });
@@ -534,29 +538,33 @@ piTest('a zero limit is still a configured limit and is refused for Pi', async t
 piTest('an unrelated task limit does not block the Pi workspace path', async t => {
   const { budget } = fixture(t);
   budget.setLimit({ scope: 'task', taskId: 'task-a', tokens: 100000 });
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-unrelated', { scope: 'workspace' }),
     /The Pi SDK is unavailable in this test\./
   );
+  assert.equal(loadSdk.mock.callCount(), 1);
   assert.equal(reasoner.runSummary('pi-unrelated')?.status, 'failed');
 });
 
 piTest('Pi rejects a missing accounting context before it enters the harness', async t => {
   const { budget } = fixture(t);
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-no-context'),
     error => { assert.equal(error.code, 'TOKEN_ACCOUNTING_CONTEXT'); return true; }
   );
+  assert.equal(loadSdk.mock.callCount(), 0);
   assert.equal(reasoner.runSummary('pi-no-context'), null);
   assert.equal(reasoner.status().calls, 0);
 });
@@ -564,15 +572,17 @@ piTest('Pi rejects a missing accounting context before it enters the harness', a
 piTest('a ledger describe failure still refuses the Pi call', async t => {
   const { budget } = fixture(t);
   budget.describe = () => { throw new Error('ledger unavailable'); };
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-ledger-down', { scope: 'workspace' }),
     /ledger unavailable/
   );
+  assert.equal(loadSdk.mock.callCount(), 0);
   assert.equal(reasoner.runSummary('pi-ledger-down'), null, 'a ledger that cannot answer blocks admission to the Pi run');
   assert.equal(reasoner.status().calls, 0);
 });
@@ -580,14 +590,16 @@ piTest('a ledger describe failure still refuses the Pi call', async t => {
 piTest('Pi keeps its existing flow when no relevant limit is configured', async t => {
   const { budget } = fixture(t);
   budget.setLimit({ scope: 'task', taskId: 'task-a', tokens: 100000 });
+  const loadSdk = t.mock.fn(unavailablePiSdk);
   const reasoner = new PiReasoner({
     baseUrl: 'https://example.test/v1', model: 'm-1', tokenBudget: budget,
-    runtimeOptions: { loadSdk: unavailablePiSdk }
+    runtimeOptions: { loadSdk }
   });
 
   await assert.rejects(
     () => reasoner.interpretRequest({ subject: 'Lobby', body: 'Please write a report.' }, 'pi-compatible', { scope: 'task', taskId: 'task-b' }),
     /The Pi SDK is unavailable in this test\./
   );
+  assert.equal(loadSdk.mock.callCount(), 1);
   assert.equal(reasoner.runSummary('pi-compatible')?.status, 'failed');
 });

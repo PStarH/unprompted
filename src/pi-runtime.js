@@ -98,8 +98,6 @@ export class PiRuntime {
     this.loadSdk = loadSdk;
     this.runs = new Map();
     this.active = new Map();
-    // Warm the SDK in the background so the first real run is not a cold import.
-    this._preload = Promise.resolve().then(() => this.loadSdk()).catch(() => {});
   }
 
   summary(requestId) {
