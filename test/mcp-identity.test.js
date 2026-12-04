@@ -40,6 +40,13 @@ async function declared(t) {
   assert.equal(context.manager.describe().servers[0].tools.find(tool => tool.name === 'write_item').nonfinancial, true);
   return context;
 }
+async function enableReplacement(manager, configStore) {
+  assert.equal(manager.describe().servers[0].status, 'disconnected');
+  assert.equal(configStore.get().local.enabled, false);
+  assert.deepEqual(configStore.get().local.writeTools, []);
+  await manager.update('local', { enabled: true, writeTools: ['write_item'] });
+  assert.equal(manager.describe().servers[0].status, 'connected');
+}
 async function runtimeFixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-identity-ledger-'));
   const store = new SqliteStore(path.join(directory, 'state.json'));
@@ -109,7 +116,7 @@ test('a changed stdio environment identity denies the write even though the sche
   const { runtime, requests } = await runtimeFixture(t);
   const before = digestOf(manager.connections.get('local').tools.find(tool => tool.name === 'write_item'));
   await manager.import({ mcpServers: { local: { ...stdioConfig, env: { MCP_FIXTURE_SECRET: secretTwo } } } }, { allowDeclaredRead: true });
-  assert.equal(manager.describe().servers[0].status, 'connected');
+  await enableReplacement(manager, configStore);
   const after = digestOf(manager.connections.get('local').tools.find(tool => tool.name === 'write_item'));
   assert.equal(after, before, 'the remote tool schema must be identical');
   assert.deepEqual(configStore.get().local.nonfinancialTools, {}, 'a declaration must not survive a server identity change');
@@ -124,7 +131,7 @@ test('changed stdio arguments deny the write with an identical schema', async t 
   const { manager, configStore } = await declared(t);
   const before = digestOf(manager.connections.get('local').tools.find(tool => tool.name === 'write_item'));
   await manager.import({ mcpServers: { local: { ...stdioConfig, args: [fixturePath, '--stdio', '--identity-variant'] } } }, { allowDeclaredRead: true });
-  assert.equal(manager.describe().servers[0].status, 'connected');
+  await enableReplacement(manager, configStore);
   assert.equal(digestOf(manager.connections.get('local').tools.find(tool => tool.name === 'write_item')), before);
   assert.deepEqual(configStore.get().local.nonfinancialTools, {});
   const calls = [];
@@ -239,6 +246,7 @@ test('recovery after revocation keeps the unknown receipt and never re-invokes c
   await manager.import({ mcpServers: { local: { ...stdioConfig, env: { MCP_FIXTURE_SECRET: secretTwo } } } }, { allowDeclaredRead: true });
   assert.deepEqual(configStore.get().local.nonfinancialTools, {}, 'revocation discards the declaration');
   assert.equal(configStore.get().local.nonfinancialConnection, undefined, 'the revoked attestation is discarded, not kept for retry');
+  await enableReplacement(manager, configStore);
   const newTool = writeTool(manager, input => runtime.connectorActions.mcpWrite(input));
   await assert.rejects(oldTool.execute('old', {}), error => error.status === 409 || error.code === 'MCP_ERROR');
   assert.equal(invokes, 1, 'a captured pre-revocation tool cannot reach the old or new server');

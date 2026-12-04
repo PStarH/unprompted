@@ -20,6 +20,10 @@ export async function bootstrapFixtureSession(base, capability) {
   return { cookie, csrf };
 }
 
+export function clearFixtureSession(base) {
+  sessions.delete(base);
+}
+
 export async function fixtureFetch(base, route, options = {}) {
   const session = sessions.get(base);
   const method = String(options.method || 'GET').toUpperCase();
@@ -83,7 +87,7 @@ export async function startFixtureServer({ demo = false, desktop = false, ruleDe
         const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(500) });
         if (response.ok) {
           await bootstrapFixtureSession(base, bootstrapToken);
-          return { base, bootstrapUrl: `${base}/?bootstrap=${encodeURIComponent(browserBootstrapToken)}`, close: async () => { sessions.delete(base); await close(); }, directory, processId: child.pid, log: () => log };
+          return { base, bootstrapUrl: `${base}/?bootstrap=${encodeURIComponent(browserBootstrapToken)}`, close: async () => { clearFixtureSession(base); await close(); }, directory, processId: child.pid, log: () => log };
         }
       } catch { /* wait for the isolated server */ }
       await new Promise(resolve => setTimeout(resolve, 100));

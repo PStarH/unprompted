@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createBootstrapToken } from '../src/local-session.js';
 import { googleWorkspacePath } from '../src/setup.js';
+import { bootstrapFixtureSession, clearFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const PRELOAD = path.join(ROOT, 'test/fixtures/workspace66-preload.mjs');
@@ -68,6 +70,8 @@ const writeSetup = (directory, state) => {
 
 const startServer = (t, { directory, port, setup, extraEnv = {} }) => {
   writeSetup(directory, setup);
+  const base = `http://127.0.0.1:${port}`;
+  const bootstrapToken = createBootstrapToken();
   const env = { ...process.env };
   for (const name of [
     'UNPROMPTED_FORCE_SIMULATION', 'UNPROMPTED_RULE_ONLY', 'UNPROMPTED_SHADOW_MODE',
@@ -92,7 +96,7 @@ const startServer = (t, { directory, port, setup, extraEnv = {} }) => {
     WS66_LOGIN: USER
   });
 
-  Object.assign(env, extraEnv);
+  Object.assign(env, extraEnv, { UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken });
   let stderr = '';
   let stdout = '';
   const child = spawn(process.execPath, ['--import', PRELOAD, path.join(ROOT, 'server.js')], {
@@ -109,9 +113,10 @@ const startServer = (t, { directory, port, setup, extraEnv = {} }) => {
     }
   });
 
-  const harness = { child, port, directory, get stderr() { return stderr; }, get stdout() { return stdout; } };
+  const harness = { child, base, bootstrapToken, directory, get stderr() { return stderr; }, get stdout() { return stdout; } };
 
   t.after(async () => {
+    clearFixtureSession(base);
     let exit;
     if (child.exitCode == null && child.signalCode == null) {
       try { child.disconnect(); } catch {}
@@ -173,28 +178,34 @@ const waitReady = async harness => {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     if (harness.child.exitCode != null) throw new Error(`server exited early\n${harness.stderr}`);
+    let ready = false;
     try {
-      const response = await fetch(`http://127.0.0.1:${harness.port}/api/health`);
+      const response = await fetch(`${harness.base}/api/health`, { signal: AbortSignal.timeout(750) });
       const body = await response.json();
-      if (response.ok && body.processId) return body;
-    } catch {}
+      ready = response.ok && body.processId === harness.child.pid;
+    } catch { /* wait for the isolated server */ }
+    if (ready) {
+      await bootstrapFixtureSession(harness.base, harness.bootstrapToken);
+      return;
+    }
     await sleep(100);
   }
   throw new Error(`server did not become ready\n${harness.stderr}`);
 };
 
-const requestJson = async (harness, pathname, options = {}) => {
-  const response = await fetch(`http://127.0.0.1:${harness.port}${pathname}`, {
-    ...options, signal: AbortSignal.timeout(30_000)
-  });
+const readResponse = async response => {
   const text = await response.text();
   let body;
   try { body = JSON.parse(text); } catch { body = null; }
   return { status: response.status, body, text };
 };
 
+const requestWebhook = async (harness, options) => readResponse(await fetch(`${harness.base}/api/webhooks/github`, {
+  ...options, signal: AbortSignal.timeout(30_000)
+}));
+
 const health = async harness => {
-  const response = await fetch(`http://127.0.0.1:${harness.port}/api/health`, { signal: AbortSignal.timeout(30_000) });
+  const response = await fetch(`${harness.base}/api/health`, { signal: AbortSignal.timeout(30_000) });
   return { status: response.status, body: await response.json() };
 };
 
@@ -204,13 +215,13 @@ const freshDiagnostics = async harness => {
   return diagnose(harness);
 };
 
-const activate = (harness, observe) => requestJson(harness, '/api/setup/google/activate', {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ observe })
-});
+const workspacePost = async (harness, route, body) => readResponse(await fixtureFetch(harness.base, route, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000)
+}));
 
-const forgetSlack = harness => requestJson(harness, '/api/setup/connections/slack/forget', {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
-});
+const activate = (harness, observe) => workspacePost(harness, '/api/setup/google/activate', { observe });
+
+const forgetSlack = harness => workspacePost(harness, '/api/setup/connections/slack/forget', {});
 
 const webhookBody = () => JSON.stringify({
   action: 'opened',
@@ -221,14 +232,14 @@ const webhookBody = () => JSON.stringify({
 const webhook = async harness => {
   const payload = webhookBody();
   const signature = `sha256=${crypto.createHmac('sha256', SECRET).update(payload).digest('hex')}`;
-  return requestJson(harness, '/api/webhooks/github', {
+  return requestWebhook(harness, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature, 'x-github-event': 'issues', 'x-github-delivery': crypto.randomUUID() },
     body: payload
   });
 };
 
-const unsignedWebhook = harness => requestJson(harness, '/api/webhooks/github', {
+const unsignedWebhook = harness => requestWebhook(harness, {
   method: 'POST',
   headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': crypto.randomUUID() },
   body: '{}'

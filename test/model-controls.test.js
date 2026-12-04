@@ -11,7 +11,7 @@ import { OpenAiCompatibleReasoner, NullReasoner } from '../src/reasoning.js';
 import { ModelControlsService } from '../src/model-controls.js';
 import { TokenRequestAccounting } from '../src/token-accounting.js';
 import { parseMajor, formatMajor, modelControlsMarkup } from '../public/model-controls.js';
-import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixtureFetch, fixturePost, startFixtureServer } from './browser/fixture-server.mjs';
 function fixture(t, native = false) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'controls-')), store=new SqliteStore(path.join(root,'state.json')); let now=Date.now(), calls=0;
   store.database.now=()=>now;
@@ -24,7 +24,10 @@ function fixture(t, native = false) {
   t.after(async()=>{await runtime.close();await engine.whenSettled();store.close();fs.rmSync(root,{recursive:true,force:true})});
   return {store,engine,runtime,reasoner,controls,calls:()=>calls,advance:value=>{now=value},idle:async()=>{await engine.whenSettled();await runtime.whenIdle();await engine.whenSettled()}};
 }
-const post=async(f,route,body,origin)=>{const r=await fetch(f.base+route,{method:'POST',headers:{'content-type':'application/json',...(origin?{origin}:{})},body:JSON.stringify(body)});return{status:r.status,body:await r.json()}};
+async function post(fixture, route, body, headers) {
+  const response = await fixturePost(fixture.base, route, body, { headers });
+  return { status: response.status, body: await response.json() };
+}
 test('controls preserve explicit zero and null, reject unknown tasks, and use optimistic money versions',t=>{
   const f=fixture(t);assert.equal(f.controls.describe().token.workspace.limit,null);
   assert.equal(f.controls.configureToken({scope:'workspace',tokens:0}).token.workspace.limit,0);
@@ -69,9 +72,12 @@ test('major-unit UI parser is exact, zero is distinct from blank, controls are b
   assert.match(modelControlsMarkup({language:'en',workspaceId:'ui-test'}),/Model budgets and prices/);assert.match(modelControlsMarkup({language:'zh',workspaceId:'ui-test'}),/模型预算与费率/);
 });
 test('HTTP controls enforce origin/demo/current versions and persist routing before model connection',async t=>{
-  const f=await startFixtureServer({ruleDemo:false});t.after(f.close);const get=async route=>(await fetch(f.base+route)).json();
+  const f=await startFixtureServer({ruleDemo:false});t.after(f.close);const get=async route=>(await fixtureFetch(f.base,route)).json();
   const initial=await get('/api/model-controls');assert.equal(initial.available,true);
-  const stale=await fetch(f.base+'/api/model-controls/token-limit',{method:'POST',headers:{'content-type':'application/json','x-unprompted-model-workspace':'stale-workspace'},body:JSON.stringify({scope:'workspace',tokens:123})});assert.equal(stale.status,409);assert.equal((await stale.json()).code,'MODEL_CONTROLS_WORKSPACE_CHANGED');assert.equal((await post(f,'/api/model-controls/token-limit',{scope:'workspace',tokens:0},'https://foreign.test')).status,403);
+  const stale = await post(f, '/api/model-controls/token-limit', { scope: 'workspace', tokens: 123 }, { 'x-unprompted-model-workspace': 'stale-workspace' });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.code, 'MODEL_CONTROLS_WORKSPACE_CHANGED');
+  assert.equal((await post(f, '/api/model-controls/token-limit', { scope: 'workspace', tokens: 0 }, { origin: 'https://foreign.test' })).status, 403);
   assert.equal((await post(f,'/api/model-controls/token-limit',{scope:'workspace',tokens:0})).body.controls.token.workspace.limit,0);
   const money=await post(f,'/api/model-controls/money-limit',{scope:'workspace',currency:'USD',micros:1000000,expectedVersion:0});assert.equal(money.status,200);
   assert.equal((await post(f,'/api/model-controls/money-limit',{scope:'workspace',currency:'USD',micros:1000000,expectedVersion:0})).status,409);

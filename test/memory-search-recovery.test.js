@@ -149,6 +149,7 @@ async function withHarness(run) {
   };
   install('document', harness.document);
   install('window', { addEventListener() {}, removeEventListener() {} });
+  install('MutationObserver', class { observe() {} });
   install('innerWidth', 1440);
   install('CSS', { escape: value => String(value) });
   install('fetch', harness.fetch);

@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import { createBootstrapToken } from '../src/local-session.js';
+import { bootstrapFixtureSession, clearFixtureSession, fixtureFetch } from './browser/fixture-server.mjs';
 
 /**
  * Real `server.js` regressions for the GitHub webhook receiver.
@@ -46,9 +48,12 @@ function startServer(t, directory, port) {
     connections: { github: { account: { id: ACCOUNT_ID, label: 'Synthetic GitHub' }, scopes: [] } },
     monitoring: { enabled: false }
   }, null, 2)}\n`, { mode: 0o600 });
+  const base = `http://127.0.0.1:${port}`;
+  const bootstrapToken = createBootstrapToken();
   const env = {
     ...process.env,
     PORT: String(port),
+    UNPROMPTED_BOOTSTRAP_TOKEN: bootstrapToken,
     UNPROMPTED_SETUP_FILE: path.join(directory, 'setup.json'),
     UNPROMPTED_STATE_FILE: path.join(directory, 'state.json'),
     UNPROMPTED_STORAGE: 'sqlite',
@@ -68,6 +73,7 @@ function startServer(t, directory, port) {
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   t.after(async () => {
+    clearFixtureSession(base);
     for (const socket of sockets) socket.destroy();
     sockets.clear();
     if (child.exitCode == null) child.kill('SIGTERM');
@@ -77,7 +83,7 @@ function startServer(t, directory, port) {
     fs.rmSync(directory, { recursive: true, force: true });
     assert.equal(exit.code, 0, `the child server exited uncleanly: ${JSON.stringify(exit)}\n${stderr.slice(-800)}`);
   });
-  return { child, sockets, stderr: () => stderr };
+  return { base, bootstrapToken, child, sockets, stderr: () => stderr };
 }
 
 async function waitReady(port, child) {
@@ -173,7 +179,7 @@ function rawRequest({ port, sockets, method = 'POST', target = '/api/webhooks/gi
     });
     socket.on('connect', () => {
       const hasLength = headers.some(line => /^content-length:/i.test(line));
-      const lines = [`${method} ${target} HTTP/1.1`, 'Host: 127.0.0.1',
+      const lines = [`${method} ${target} HTTP/1.1`, `Host: 127.0.0.1:${port}`,
         ...headers,
         ...(autoLength && !hasLength ? [`content-length: ${Buffer.byteLength(body)}`] : []), '', ''];
       socket.write(lines.join('\r\n'));
@@ -224,9 +230,8 @@ async function waitFor(predicate, message, timeoutMs = 6000) {
 test('the real server answers webhook transport failures with 400/413/408 and closes', async t => {
   const directory = temporaryDirectory();
   const port = await freePort();
-  const { child } = startServer(t, directory, port);
+  const { child, sockets } = startServer(t, directory, port);
   await waitReady(port, child);
-  const sockets = new Set();
   const request = options => rawRequest({ port, sockets, ...options });
   const responses = [];
 
@@ -291,18 +296,18 @@ test('the real server answers webhook transport failures with 400/413/408 and cl
     assert.equal(database.prepare('SELECT COUNT(*) n FROM github_webhook_receipts').get().n, 0);
     assert.equal(database.prepare("SELECT COUNT(*) n FROM jobs WHERE queue_name='webhooks'").get().n, 0);
   } finally { database.close(); }
-  for (const socket of sockets) socket.destroy();
 });
 
 test('a completed server rebuild keeps a worker that drains the durable webhook queue', async t => {
   const directory = temporaryDirectory();
   const port = await freePort();
-  const { child } = startServer(t, directory, port);
+  const { base, bootstrapToken, child } = startServer(t, directory, port);
   await waitReady(port, child);
+  await bootstrapFixtureSession(base, bootstrapToken);
 
   // A real rebuild: the server stops the old receiver, rebuilds the runtime
   // while workspaceChanging is true, then clears the lifecycle in finally.
-  const rebuild = await fetch(`http://127.0.0.1:${port}/api/setup/connections/slack/forget`, {
+  const rebuild = await fixtureFetch(base, '/api/setup/connections/slack/forget', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(20_000)
   });
   assert.equal(rebuild.status, 200, 'the synthetic rebuild path must succeed');

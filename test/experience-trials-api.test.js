@@ -8,14 +8,14 @@ import { DurableJobs } from '../src/durable/jobs.js';
 import { ExperienceService } from '../src/durable/experience.js';
 import { TRIAL_FIXTURE_VERSION } from '../src/durable/experience-trial-fixtures.js';
 import { loadedCaseSet, trialCaseSubmission } from '../public/durable.js';
-import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixtureFetch, fixturePost, startFixtureServer } from './browser/fixture-server.mjs';
 
 const get = async (fixture, route) => {
-  const response = await fetch(fixture.base + route);
+  const response = await fixtureFetch(fixture.base, route);
   return { status: response.status, body: await response.json() };
 };
 async function post(fixture, route, body, origin = null) {
-  const response = await fetch(fixture.base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
+  const response = await fixturePost(fixture.base, route, body, { headers: origin ? { origin } : {} });
   return { status: response.status, body: await response.json() };
 }
 function seed(directory) {

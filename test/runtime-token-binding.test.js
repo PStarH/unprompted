@@ -10,7 +10,7 @@ import { OpenAiCompatibleReasoner } from '../src/reasoning.js';
 import { forkReasonerConfiguration } from '../src/reasoner-scope.js';
 import { validateModelSettings } from '../src/model-setup.js';
 import http from 'node:http';
-import { startFixtureServer } from './browser/fixture-server.mjs';
+import { fixturePost, startFixtureServer } from './browser/fixture-server.mjs';
 import { TokenBudgetService } from '../src/durable/token-budget.js';
 import { LocalSetupStore } from '../src/setup.js';
 
@@ -115,9 +115,9 @@ test('real setup HTTP route returns the local budget failure without contacting 
   try {
     await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
     fixture = await startFixtureServer({ directory, ruleDemo: false });
-    const response = await fetch(fixture.base + '/api/setup/model', { method: 'POST',
-      headers: { 'content-type': 'application/json', origin: fixture.base },
-      body: JSON.stringify({ baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, model: 'budget-candidate' }) });
+    const response = await fixturePost(fixture.base, '/api/setup/model', {
+      baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, model: 'budget-candidate'
+    }, { headers: { origin: fixture.base } });
     assert.equal(response.status, 429);
     assert.equal((await response.json()).code, 'TOKEN_BUDGET_EXHAUSTED');
     assert.equal(requests, 0);

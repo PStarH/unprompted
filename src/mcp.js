@@ -345,8 +345,12 @@ export class McpManager {
     return this.exclusive(async () => {
       const previous = this.configs[id];
       const candidate = previous && sameMcpTransportIdentity(previous, base, { includeOAuth: false })
-        ? { ...base, readTools: previous.readTools, writeTools: previous.writeTools, readResources: previous.readResources, ...(previous.oauth ? { oauth: previous.oauth } : {}), ...(previous.financialTools ? { financialTools: previous.financialTools } : {}) } : null;
-      const next = candidate && sameMcpTransportIdentity(previous, candidate) ? candidate : { ...clearMcpAccess(base), ...(previous?.financialTools ? { financialTools: previous.financialTools } : {}) };
+        ? { ...base,
+          ...(previous.oauth?.tokens?.access_token ? { readTools: previous.readTools, writeTools: previous.writeTools, readResources: previous.readResources } : {}),
+          ...(previous.oauth ? { oauth: previous.oauth } : {}) }
+        : null;
+      const next = candidate && sameMcpTransportIdentity(previous, candidate) ? candidate : clearMcpAccess(base);
+      if (previous?.financialTools) next.financialTools = previous.financialTools;
       const merged = { ...this.configs, [id]: next };
       if (Object.keys(merged).length > MCP_LIMITS.servers || JSON.stringify(merged).length > MCP_LIMITS.configBytes) throw fail('Too many MCP servers or configuration too large.');
       this.configStore.write(merged); this.configs = merged;

@@ -74,10 +74,13 @@ test('removed financial declarations remain unknown writes through reimport and 
  let exposed=c.exposed();assert.equal(exposed.effect,'write');await assert.rejects(exposed.execute('removed',{amountMicros:10,currency:'USD'}),{code:'TRANSFER_REVIEW_REQUIRED'});
  await c.manager.prepareOAuthServer('local',c.url);
  assert.equal(Object.hasOwn(c.manager.configs.local.financialTools,'charge'),true);
- await c.manager.writeOAuth('local',{clientInformation:{client_id:'fixture-client'}});
+ assert.deepEqual(c.manager.configs.local.writeTools,[]);
+ await c.manager.writeOAuth('local',{
+  issuer:new URL(c.url).origin,clientInformation:{client_id:'fixture-client'},tokens:{access_token:'fixture-access-token'}
+ });
  await c.manager.finishOAuth('local');
  assert.equal(c.manager.describe().servers.find(s=>s.id==='local').tools.find(x=>x.name==='charge').writeTool,true);
- assert.equal(c.exposed(),undefined,'fresh sign-in cannot automatically grant a formerly financial read-hint tool');
+ assert.ok(!c.exposed(),'fresh sign-in cannot automatically grant a formerly financial read-hint tool');
  await c.manager.update('local',{writeTools:['charge','charge_other']});
  exposed=c.exposed();assert.equal(exposed.effect,'write');await assert.rejects(exposed.execute('signed-in',{amountMicros:10,currency:'USD'}),{code:'TRANSFER_REVIEW_REQUIRED'});
  await c.manager.import({mcpServers:{local:{url:c.url}}},{allowDeclaredRead:true});
