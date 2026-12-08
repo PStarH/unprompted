@@ -221,3 +221,7 @@ npm run example -- --approve
 ## 许可证
 
 [Apache-2.0](LICENSE)。署名见 [NOTICE](NOTICE)，安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## 友链
+
+感谢 [LINUX DO](https://linux.do) 社区。

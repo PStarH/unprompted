@@ -296,3 +296,7 @@ all useful contributions. No separate contributor agreement is required.
 
 [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for attribution and
 [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
+## Friends
+
+Thanks to the [LINUX DO](https://linux.do) community.
