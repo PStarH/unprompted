@@ -44,6 +44,7 @@ export class MonitoringService {
   }
 
   start() {
+    this.#clearTimer();
     this.stopped = false;
     this.continuationRuns = 0;
     this.settings = this.setup.get().monitoring;
@@ -87,6 +88,7 @@ export class MonitoringService {
 
   async runNow() {
     if (this.running) return { skipped: 'A sync is already running.', results: [] };
+    this.#clearTimer();
     this.currentRun = this.#run();
     const outcome = await this.currentRun;
     if (this.settings.enabled && !this.stopped) this.#schedule(outcome);
@@ -94,7 +96,7 @@ export class MonitoringService {
   }
 
   #clearTimer() {
-    if (this.timer) this.clearTimer(this.timer);
+    if (this.timer) this.clearTimer(this.timer.handle);
     this.timer = null;
   }
 
@@ -109,11 +111,14 @@ export class MonitoringService {
     // a normal interval still applies below that ceiling.
     const backoff = Math.min(MAX_INTERVAL_MS, rateLimitDelay(outcome));
     const delay = fast ? 1000 : Math.max(this.settings.intervalMs, backoff);
-    this.timer = this.setTimer(() => {
+    const timer = { nextRunAt: new Date(this.now() + delay).toISOString() };
+    timer.handle = this.setTimer(() => {
+      if (this.timer !== timer) return;
       this.timer = null;
       void this.#runAndSchedule();
     }, delay);
-    this.timer?.unref?.();
+    this.timer = timer;
+    timer.handle?.unref?.();
   }
 
   async #runAndSchedule() {
@@ -184,8 +189,9 @@ export class MonitoringService {
       ? this.settings.lastOutcome === 'failure'
       : Boolean(this.settings.lastFailureAt && this.settings.lastError &&
         (!this.settings.lastSuccessAt || Date.parse(this.settings.lastFailureAt) >= Date.parse(this.settings.lastSuccessAt)));
+    const configured = this.hasLiveConnector;
     const status = !this.settings.enabled ? 'off'
-      : !this.hasLiveConnector ? 'needs_connection'
+      : !configured ? 'needs_connection'
         : this.running ? 'syncing'
           : failedAfterSuccess && !allRealtime ? 'failed'
             : !lastSuccessAt ? 'starting'
@@ -197,7 +203,8 @@ export class MonitoringService {
       minimumIntervalMs: MIN_INTERVAL_MS,
       status,
       running: this.running,
-      configured: this.hasLiveConnector,
+      configured,
+      nextRunAt: this.timer && this.settings.enabled && configured ? this.timer.nextRunAt : null,
       lastRunAt: this.settings.lastRunAt || null,
       lastSuccessAt: lastSuccessAt || null,
       lastFailureAt: this.settings.lastFailureAt || null,

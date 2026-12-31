@@ -353,6 +353,7 @@ const messages = {
   "部分工作未完成模型读取。检查模型连接后可以重新核对。": "Some work could not be read by your model. Check the model connection, then retry.",
   "重新核对工作": "Recheck work",
   "最近成功观察": "Last successful check",
+  "下次检查": "Next check",
   "首次观察正在开始。": "Your first check is starting.",
   "关闭页面后仍会观察，本地服务需要保持运行。": "Checks continue with this page closed while the local service is running.",
   "管理连接与观察": "Manage connections and observation",
@@ -1311,8 +1312,8 @@ export function applyLanguage(root = document) {
     for (const node of root.querySelectorAll(`[data-copy-${attr}]`)) node.setAttribute(attr, copy(node.getAttribute(`data-copy-${attr}`)));
   }
 }
-export function formatTime(value) {
-  return value ? new Date(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: locale === 'en' }) : '—';
+export function formatTime(value, { seconds = false } = {}) {
+  return value ? new Date(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: seconds ? '2-digit' : undefined, hour12: locale === 'en' }) : '—';
 }
 export function formatDate(value = new Date()) {
   return new Date(value).toLocaleDateString(locale, { month: 'long', day: 'numeric', weekday: 'long' });
