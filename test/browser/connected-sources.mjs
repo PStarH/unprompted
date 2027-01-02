@@ -64,6 +64,34 @@ try {
   await notionPopup.close();
   await page.locator('[data-view="home"]').click();
   record('notion-offers-official-mcp-sign-in-when-native-client-is-not-provisioned');
+  // Microsoft is configured but not connected here, so a replayed click would start authorization.
+  await page.locator('[data-view="sources"]').click();
+  const writes = [], popups = [];
+  const trackWrite = request => { if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname); };
+  const trackPopup = popup => popups.push(popup);
+  page.on('request', trackWrite); page.on('popup', trackPopup);
+  const panel = id => page.locator(`#connectorContent [data-connection-card="${id}"]`);
+  await page.locator('#connectorContent [data-inspect-connection="github"]').click();
+  await page.reload(); await panel('github').waitFor();
+  for (const id of ['microsoft', 'google']) {
+    for (const language of ['en', 'zh-CN']) {
+      await page.selectOption('#languageSelect', language);
+      await page.evaluate(id => localStorage.setItem('unprompted:selected-connection', JSON.stringify(id)), id);
+      await page.reload();
+      await page.locator(`#connectorContent [data-inspect-connection="${id}"][aria-pressed="true"]`).waitFor();
+      await page.waitForTimeout(500);
+    }
+  }
+  await page.selectOption('#languageSelect', 'en');
+  await page.locator('[data-close-connection-inspector]').click();
+  await page.reload();
+  await page.locator('#connectorContent .connection-inspector-empty').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#connectorContent [aria-pressed="true"][data-inspect-connection]').count(), 0);
+  assert.deepEqual(writes, []);
+  assert.equal(popups.length, 0);
+  page.off('request', trackWrite); page.off('popup', trackPopup);
+  await page.locator('[data-view="home"]').click();
+  record('reload-restores-the-selected-connection-without-authorizing-or-writing');
   for (const id of ['github', 'microsoft']) {
     const other = home.locator('.home-other-sources');
     if (await other.count() && !await other.evaluate(node => node.open)) await other.locator('summary').click();

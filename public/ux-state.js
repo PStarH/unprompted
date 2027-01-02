@@ -11,6 +11,19 @@ export function writeLocal(key, value) {
   catch { return false; }
 }
 
+const SELECTED_CONNECTION_KEY = 'unprompted:selected-connection';
+const REMEMBERED_CONNECTIONS = ['google', 'github', 'microsoft'];
+const rememberedConnection = id => REMEMBERED_CONNECTIONS.includes(id) ? id : null;
+
+export function readSelectedConnection() {
+  return rememberedConnection(readLocal(SELECTED_CONNECTION_KEY));
+}
+
+// Any other selection, including closing the panel, clears the remembered one.
+export function writeSelectedConnection(id) {
+  return writeLocal(SELECTED_CONNECTION_KEY, rememberedConnection(id));
+}
+
 export function workspaceKey(state) {
   return `unprompted:view:${state.mode || 'unknown'}:${state.runtime?.workspaceId || state.simulation?.startedAt || 'workspace'}`;
 }
