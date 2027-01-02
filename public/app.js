@@ -14,7 +14,7 @@ import { createArtifactPanel } from './artifacts.js';
 import { taskState, stateGroup, workspaceConnections, needsUserAttention, terminalAttentionClose } from './workspace-model.js';
 import { preserveInteraction } from './dom-state.js';
 import { copy, ui, getLocale, setLocale, applyLanguage, formatTime, formatDate } from './i18n.js?v=ix2';
-import { readLocal, writeLocal, workspaceKey, workspaceSnapshot, changesSince, stableTaskOrder, matchesTask, visibleAttentionItems } from './ux-state.js';
+import { readLocal, writeLocal, workspaceKey, workspaceSnapshot, changesSince, stableTaskOrder, matchesTask, visibleAttentionItems, readSelectedConnection, writeSelectedConnection } from './ux-state.js';
 import { visibleConnectionIds, homePrimaryIds, localOfferHeading } from './source-offers.js';
 const byId = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -32,6 +32,12 @@ let toastTimer = null;
 let lastToast = null;
 let stateStream = null;
 const expandedTasks = new Set();
+// Restoring only sets state. It must not go through the click handlers, which can start authorization.
+let selectedConnection = readSelectedConnection();
+function selectConnection(id) {
+  selectedConnection = id;
+  writeSelectedConnection(id);
+}
 const nativeCopy = (zh, en) => getLocale() === 'en' ? en : zh;
 const googleSearch = { account: null, sequence: 0, next: null, source: null, query: null };
 function updateGoogleSearchAvailability() {
@@ -764,7 +770,6 @@ function renderGrants(state) {
   return (state.autonomy ? renderAutonomyControls() : '') + (grants.length ? grants.map(item => ui`<div class="grant-row"><div><strong>${escapeHtml([item.scope.entity, item.scope.deliverable || copy('该项目的全部交付物')].join(' · '))}</strong><p>${copy('证据充分时自动发送后续回复 · {time} 约定', { time: time(item.updatedAt || item.at) })}</p></div><button class="secondary-button" data-revoke="${escapeHtml(item.id)}">${copy('改为逐次确认')}</button></div>`).join('') : ui`<p class="empty-trace">还没有自动发送的约定。准备好的回复里，可以选择「本次发送，今后自动」。</p>`);
 }
 
-let selectedConnection = null;
 let connectionQuery = '';
 let connectionFilter = 'all';
 let activityQuery = '';
@@ -1130,7 +1135,7 @@ document.addEventListener('click', async event => {
   const closeInspector = event.target.closest('[data-close-connection-inspector]');
   if (closeInspector) {
     const previous = selectedConnection;
-    selectedConnection = null; renderDashboard(); updateContent('setupContent', renderSetupPanel());
+    selectConnection(null); renderDashboard(); updateContent('setupContent', renderSetupPanel());
     const row = document.querySelector(`[data-inspect-connection="${CSS.escape(previous)}"]`);
     row?.focus({ preventScroll: true });
     if (matchMedia('(max-width: 1000px)').matches) row?.scrollIntoView({ block: 'nearest' });
@@ -1138,7 +1143,7 @@ document.addEventListener('click', async event => {
   }
   const inspect = event.target.closest('[data-inspect-connection]');
   if (inspect) {
-    selectedConnection = inspect.dataset.inspectConnection; renderDashboard(); updateContent('setupContent', renderSetupPanel());
+    selectConnection(inspect.dataset.inspectConnection); renderDashboard(); updateContent('setupContent', renderSetupPanel());
     const source = setupState.connections?.[selectedConnection];
     if (selectedConnection === 'microsoft' && source?.configured && !source.connected && !setupBusy && !['starting', 'authorizing', 'verifying'].includes(source.oauth?.phase)) {
       setupBusy = true;
@@ -1162,9 +1167,9 @@ document.addEventListener('click', async event => {
     const id = selected.dataset.selectConnection;
     const connected = id === 'google' ? setupState.google?.configuredThisRun && !setupState.google?.runtimeDisabled : setupState.connections?.[id]?.connected;
     if (currentView === 'sources' && selectedConnection === id && connected) {
-      selectedConnection = null; renderDashboard(); updateContent('setupContent', renderSetupPanel()); return;
+      selectConnection(null); renderDashboard(); updateContent('setupContent', renderSetupPanel()); return;
     }
-    selectedConnection = id; renderDashboard(); updateContent('setupContent', renderSetupPanel());
+    selectConnection(id); renderDashboard(); updateContent('setupContent', renderSetupPanel());
     if (id === 'google') {
       const target = currentView === 'sources' ? byId('googleSetupPanel') : byId('workspaceOnboarding');
       target.scrollIntoView({ behavior: 'smooth', block: 'start' }); return;

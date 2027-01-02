@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspaceSnapshot, changesSince, sortTasks, stableTaskOrder, matchesTask, readLocal, evidenceFacts, evidenceDelta, decisionQueue, decisionCursor, visibleAttentionItems } from '../public/ux-state.js';
+import { workspaceSnapshot, changesSince, sortTasks, stableTaskOrder, matchesTask, readLocal, evidenceFacts, evidenceDelta, decisionQueue, decisionCursor, visibleAttentionItems, readSelectedConnection, writeSelectedConnection } from '../public/ux-state.js';
 import { copy, ui, setLocale } from '../public/i18n.js';
 
 test('the return digest counts actual new work and completions without inventing saved time', () => {
@@ -121,4 +121,29 @@ test('a shared open dependency replaces duplicate stalled prompts without hiding
     ]
   };
   assert.deepEqual(visibleAttentionItems(state).map(item => item.id), ['deadline-a', 'risk-b']);
+});
+
+test('only a supported connection panel is remembered and bad storage fails safely', t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => original ? Object.defineProperty(globalThis, 'localStorage', original) : delete globalThis.localStorage);
+  const values = new Map();
+  const use = storage => Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  use({ getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) });
+
+  assert.equal(readSelectedConnection(), null);
+  for (const id of ['google', 'github', 'microsoft']) {
+    writeSelectedConnection(id);
+    assert.equal(readSelectedConnection(), id);
+  }
+  writeSelectedConnection('slack');
+  assert.equal(readSelectedConnection(), null);
+
+  for (const stored of ['"slack"', '"unknown"', '["github"]', '{broken']) {
+    values.set('unprompted:selected-connection', stored);
+    assert.equal(readSelectedConnection(), null, stored);
+  }
+
+  use({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } });
+  assert.equal(readSelectedConnection(), null);
+  assert.equal(writeSelectedConnection('github'), false);
 });
