@@ -46,9 +46,11 @@ test('enabling observation persists the setting, starts immediately, and does no
   await monitor.setSettings({ enabled: true, intervalMs: 60_000 });
   await waitFor(() => starts === 1, 'the first sync should start immediately');
   assert.equal(monitor.describe().status, 'syncing');
+  assert.equal(monitor.describe().nextRunAt, null);
   const overlapping = await monitor.runNow();
   assert.equal(overlapping.skipped, 'A sync is already running.');
   assert.equal(starts, 1);
+  f.advance(90_000);
   release({ results: [{ connector: 'google', failed: false, partial: false }] });
   await monitor.whenIdle();
   assert.equal(f.setup.get().monitoring.enabled, true);
@@ -56,10 +58,48 @@ test('enabling observation persists the setting, starts immediately, and does no
   assert.equal(f.timers.length, 1);
   assert.equal(f.timers[0].delayMs, 60_000);
   assert.equal(monitor.describe().status, 'watching');
-  f.timers[0].callback();
+  assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 60_000).toISOString());
+  assert.equal(f.setup.get().monitoring.nextRunAt, undefined);
+  f.advance(60_000);
+  f.timers.shift().callback();
+  assert.equal(monitor.describe().nextRunAt, null);
   await waitFor(() => starts === 2, 'the next sync should begin after the interval');
   await monitor.whenIdle();
   assert.equal(starts, 2);
+  monitor.stop();
+});
+
+test('manual refresh and an interval change replace the pending timer without overlapping', async t => {
+  const f = fixture(t);
+  const connector = { live: true };
+  const success = { results: [{ connector: 'google', failed: false }] };
+  let release;
+  let starts = 0;
+  const sync = { run() {
+    starts++;
+    if (starts === 2) return new Promise(resolve => { release = resolve; });
+    return success;
+  } };
+  const monitor = new MonitoringService({ ...f, sync, connectors: [connector] });
+  await monitor.setSettings({ enabled: true, intervalMs: 60_000 });
+  await monitor.whenIdle();
+  const previous = f.timers[0];
+  f.advance(10_000);
+  const manual = monitor.runNow();
+  assert.equal(f.timers.length, 0);
+  assert.equal(monitor.describe().nextRunAt, null);
+  await monitor.setSettings({ intervalMs: 15_000 });
+  assert.equal(starts, 2);
+  f.advance(60_000);
+  release(success);
+  await manual;
+  previous.callback();
+  assert.equal(starts, 2, 'a cancelled timer cannot trigger another pass');
+  assert.equal(f.timers.length, 1);
+  assert.equal(f.timers[0].delayMs, 15_000);
+  assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 15_000).toISOString());
+  connector.live = false;
+  assert.equal(monitor.describe().nextRunAt, null);
   monitor.stop();
 });
 
@@ -91,6 +131,7 @@ test('failed syncs record failure without claiming success; disabling preserves 
   await monitor.setSettings({ enabled: false });
   state = monitor.describe();
   assert.equal(state.status, 'off');
+  assert.equal(state.nextRunAt, null);
   assert.equal(state.lastSuccessAt, lastSuccessAt);
   assert.equal(f.setup.get().monitoring.enabled, false);
   assert.equal(f.timers.length, 0);
@@ -137,13 +178,28 @@ test('restart resumes a persisted enabled setting with an immediate sync; stale 
   const sync = { async run() { outcomes.push('sync'); return { results: [{ connector: 'google', failed: false }] }; } };
   const monitor = new MonitoringService({ sync, setup: f.setup, connectors: [{ live: true }], now: f.now, setTimer: f.setTimer, clearTimer: f.clearTimer });
   assert.equal(monitor.describe().status, 'expired');
+  assert.equal(monitor.describe().nextRunAt, null);
   assert.equal(f.setup.get().monitoring.lastExpiredAt, null, 'reading the status does not write setup state');
   await monitor.start();
   await monitor.whenIdle();
   assert.deepEqual(outcomes, ['sync']);
   assert.equal(monitor.describe().status, 'watching');
   assert.equal(f.timers.length, 1);
+  assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 15_000).toISOString());
+
+  f.advance(5000);
+  const restarted = monitor.start();
+  assert.equal(monitor.describe().nextRunAt, null);
+  assert.equal(f.timers.length, 0);
+  await restarted;
+  assert.equal(f.timers.length, 1);
+  assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 15_000).toISOString());
+  const pending = f.timers[0];
   monitor.stop();
+  assert.equal(monitor.describe().nextRunAt, null);
+  assert.equal(f.timers.length, 0);
+  pending.callback();
+  assert.deepEqual(outcomes, ['sync', 'sync']);
 });
 
 test('a calendar-only Google connection can be observed, and one with every Google read off cannot', async t => {
@@ -193,12 +249,18 @@ test('remaining pages receive bounded prompt continuations, while failures and p
   await monitor.setSettings({ enabled: true, intervalMs: 60000 }); await monitor.whenIdle();
   for (let index = 0; index < 4; index++) {
     assert.equal(f.timers[0].delayMs, 1000);
+    assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 1000).toISOString());
+    f.advance(1000);
     f.timers.shift().callback(); await monitor.whenIdle();
   }
   assert.equal(calls, 5); assert.equal(f.timers[0].delayMs, 60000, 'continuous backlog cannot monopolise polling indefinitely');
   next = { results: [{ connector: 'google', failed: true, error: 'rate limited', hasMore: true }] };
   await monitor.runNow();
   assert.equal(f.timers[0].delayMs, 60000, 'a failure never creates a rapid retry');
+  next = { results: [{ connector: 'google', failed: true, rateLimited: true, retryAfterMs: 120_000 }] };
+  await monitor.runNow();
+  assert.equal(f.timers[0].delayMs, 120_000);
+  assert.equal(monitor.describe().nextRunAt, new Date(f.now() + 120_000).toISOString());
   await monitor.setSettings({ enabled: false });
   assert.equal(f.timers.length, 0);
   monitor.stop();

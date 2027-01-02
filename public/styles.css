@@ -2760,6 +2760,9 @@ html[lang="en"] .top-actions { gap: 14px; }
 .connection-advanced form { margin-top: 16px; display: grid; gap: 12px; }
 .monitoring-config { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 16px; margin-top: 24px; }
 .monitoring-config .setup-toggle { flex: 1 1 260px; }
+.next-observation { display: block; }
+.next-observation time { white-space: nowrap; }
+#observationContent:has(.monitoring-config button:disabled) .next-observation { display: none; }
 .setup-panel .setup-error, .workspace-onboarding .setup-error { font-size: 13px; line-height: 1.7; color: #944633; margin: 12px 0; }
 @media (max-width: 768px) {
   .workspace-onboarding { padding: 18px; }
